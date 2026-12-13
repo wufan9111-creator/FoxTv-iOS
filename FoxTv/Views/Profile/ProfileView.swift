@@ -66,10 +66,10 @@ struct ProfileView: View {
                         CloudDriveView()
                     } label: {
                         HStack {
-                            Label("网盘 4K 管理（夸克 / 阿里 / UC）", systemImage: "icloud.and.arrow.down")
+                            Label("网盘 4K 管理（配置中心）", systemImage: "icloud.and.arrow.down")
                             Spacer()
-                            Text("\(appState.cloudAccounts.count) 已登录")
-                                .font(.caption)
+                            Text("夸克/UC/百度/115/123")
+                                .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
                     }

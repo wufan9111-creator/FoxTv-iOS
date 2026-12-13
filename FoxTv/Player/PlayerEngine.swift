@@ -165,23 +165,6 @@ final class PlayerController: ObservableObject {
             }
         }
 
-        // 1. 网盘分享链接转存解析 4K 直链（不吞错误）
-        if CloudDriveService.shared.isCloudShareURL(targetURLString) {
-            isCloudOrCatPawStream = true
-            statusBanner = "正在解析网盘 4K 原画直链..."
-            do {
-                let resolved = try await CloudDriveService.shared.resolveDirectStream(from: targetURLString)
-                targetURLString = resolved.url.absoluteString
-                for (k, v) in resolved.headers { headers[k] = v }
-                statusBanner = nil
-            } catch {
-                statusBanner = nil
-                errorMessage = "网盘直链解析失败：\(error.localizedDescription)。请前往「我的 → 网盘 4K 管理」或打开配置中心登录网盘账号。"
-                isBuffering = false
-                return
-            }
-        }
-
         if qualityOptions.isEmpty {
             qualityOptions = [QualityStreamOption(label: "默认", url: targetURLString)]
             selectedQualityIndex = 0

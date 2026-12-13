@@ -179,7 +179,11 @@ actor CatPawOpenRuntime {
             lastKnownConfigCenterURL = foundURL
         }
         guard let list = json["list"] as? [[String: Any]], let first = list.first else {
-            throw CatPawError.nodeFailed("未获取到详情数据")
+            let serverMsg = str(json["msg"]).isEmpty ? str(json["message"]) : str(json["msg"])
+            let detailTip = serverMsg.isEmpty
+                ? "未获取到详情数据（该网盘分享可能已失效，或尚未在配置中心登录对应网盘）"
+                : serverMsg
+            throw CatPawError.nodeFailed(detailTip)
         }
 
         let playFrom = str(first["vod_play_from"]).components(separatedBy: "$$$")
@@ -416,19 +420,6 @@ actor CatPawOpenRuntime {
             mergedParams["catPawOpen"] = spiderPath
         }
 
-        // 将本机已登录网盘凭证共享给猫源 ENV
-        var drives: [String: String] = [:]
-        if let q = CloudDriveService.shared.account(for: .quark) {
-            if !q.cookie.isEmpty { drives["quark_cookie"] = q.cookie }
-            if let st = q.serviceTicket, !st.isEmpty { drives["quark_service_ticket"] = st }
-        }
-        if let u = CloudDriveService.shared.account(for: .uc) {
-            if !u.cookie.isEmpty { drives["uc_cookie"] = u.cookie }
-        }
-        if let a = CloudDriveService.shared.account(for: .aliyun) {
-            if let rt = a.refreshToken, !rt.isEmpty { drives["ali_token"] = rt }
-        }
-
         let profileKey = Self.md5Hex(Data(bundleURL.utf8))
         let profileDir = Self.storageRoot.appendingPathComponent("Profiles/\(profileKey)", isDirectory: true)
         try? FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
@@ -441,7 +432,7 @@ actor CatPawOpenRuntime {
             "cloudAccounts": "",
             "proxy": NSNull(),
             "params": mergedParams,
-            "drives": drives
+            "drives": [String: String]()
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
 

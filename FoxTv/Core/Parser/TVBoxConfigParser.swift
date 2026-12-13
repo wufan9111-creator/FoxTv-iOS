@@ -28,18 +28,18 @@ enum TVBoxConfigParser {
     static func fetchAndParse(urlString: String) async throws -> TVBoxConfig {
         let (data, http) = try await DualTrackNetwork.shared.fetchData(urlString: urlString, track: .configFetch)
         guard (200..<400).contains(http.statusCode) else {
-            throw TVBoxConfigError.jsonParseFailed("HTTP \(http.statusCode)")
+            throw TVBoxConfigError.jsonParseFailed("HTTP \(http.statusCode)，大小 \(data.count) 字节")
         }
-        return try parse(data: data)
+        return try parse(data: data, statusCode: http.statusCode)
     }
 
     /// 解析原始二进制配置数据
-    static func parse(data: Data) throws -> TVBoxConfig {
+    static func parse(data: Data, statusCode: Int = 200) throws -> TVBoxConfig {
         guard !data.isEmpty else { throw TVBoxConfigError.invalidData }
 
-        // 1. 尝试识别图片伪装标记 `[A-Za-z0-9]{8}**` + Base64
-        if let decoded = extractDisguisedBase64JSON(from: data) {
-            return try parseLooseJSON(decoded)
+        // 1. 遍历所有 `[A-Za-z0-9]{8}**` 标记，只有包含 sites/lives 且能成功解析为 TVBoxConfig 时才返回
+        if let parsed = extractAndParseDisguisedBase64JSON(from: data) {
+            return parsed
         }
 
         // 严禁在 Base64 解码失败时把 JPEG / PNG / GIF 图片二进制直接扔给 JSONSerialization
@@ -48,14 +48,13 @@ enum TVBoxConfigParser {
         let isPNG  = head.count >= 4 && head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47
         let isGIF  = head.count >= 3 && head[0] == 0x47 && head[1] == 0x49 && head[2] == 0x46
         if isJPEG || isPNG || isGIF {
-            throw TVBoxConfigError.jsonParseFailed("检测到图片伪装配置但未成功解码内置 Base64 数据，请重试或检查网络")
+            throw TVBoxConfigError.jsonParseFailed("图片伪装配置解码失败（HTTP \(statusCode)，\(data.count) 字节，预览：\(previewText(from: data))）")
         }
 
         // 2. 转 UTF-8 文本尝试常规 / 宽松解析
         let rawText = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 如果误返回 HTML 网页（常见于浏览器 UA 请求饭太硬）
         if trimmed.lowercased().hasPrefix("<!doctype html") || trimmed.lowercased().hasPrefix("<html") {
             throw TVBoxConfigError.htmlPageReturned
         }
@@ -63,16 +62,22 @@ enum TVBoxConfigParser {
         // 3. 纯 Base64 字符串
         if !trimmed.hasPrefix("{"), let b64Data = Data(base64Encoded: trimmed, options: .ignoreUnknownCharacters) {
             let b64Text = String(decoding: b64Data, as: UTF8.self)
-            if b64Text.contains("\"sites\"") || b64Text.contains("\"lives\"") {
-                return try parseLooseJSON(b64Text)
+            if (b64Text.contains("\"sites\"") || b64Text.contains("\"lives\"")),
+               let parsed = try? parseLooseJSON(extractOuterJSONObject(b64Text)) {
+                return parsed
             }
         }
 
-        return try parseLooseJSON(trimmed)
+        do {
+            return try parseLooseJSON(extractOuterJSONObject(trimmed))
+        } catch {
+            throw TVBoxConfigError.jsonParseFailed("\(error.localizedDescription)（HTTP \(statusCode)，\(data.count) 字节，预览：\(previewText(from: data))）")
+        }
     }
 
-    /// 提取饭太硬等图片伪装配置：遍历所有 `[A-Za-z0-9]{8}**` 匹配位置，清洗空白/非 Base64 字符并自动补齐 `=` padding 后解码
-    static func extractDisguisedBase64JSON(from data: Data) -> String? {
+    /// 遍历所有 `[A-Za-z0-9]{8}**` 匹配位置：清洗 Base64、补齐 padding、截取首个 `{` 至末个 `}`，
+    /// 必须包含 `"sites"` 或 `"lives"` 且 `try? parseLooseJSON` 校验通过才返回，否则继续尝试下一处 `**`。
+    static func extractAndParseDisguisedBase64JSON(from data: Data) -> TVBoxConfig? {
         let bytes = [UInt8](data)
         guard bytes.count > 16 else { return nil }
 
@@ -89,7 +94,6 @@ enum TVBoxConfigParser {
                 }
                 guard validPrefix else { continue }
 
-                // 仅保留合法 Base64 字符（A-Z, a-z, 0-9, +, /, =），避免末尾残留非 Base64 噪声导致解码失败
                 var cleanBytes: [UInt8] = []
                 cleanBytes.reserveCapacity(bytes.count - (idx + 2))
                 for b in bytes[(idx + 2)...] {
@@ -103,22 +107,45 @@ enum TVBoxConfigParser {
                 }
                 guard cleanBytes.count >= 16 else { continue }
 
-                // 自动补齐 '=' padding 至 4 的倍数
                 let rem = cleanBytes.count % 4
                 if rem != 0 {
                     cleanBytes.append(contentsOf: repeatElement(UInt8(61), count: 4 - rem))
                 }
 
                 let payloadStr = String(decoding: cleanBytes, as: UTF8.self)
-                if let decodedData = Data(base64Encoded: payloadStr, options: .ignoreUnknownCharacters) {
-                    let decodedText = String(decoding: decodedData, as: UTF8.self)
-                    if decodedText.contains("\"sites\"") || decodedText.contains("\"lives\"") || decodedText.contains("{") {
-                        return decodedText
-                    }
+                guard let decodedData = Data(base64Encoded: payloadStr, options: .ignoreUnknownCharacters) else {
+                    continue
+                }
+                let decodedText = String(decoding: decodedData, as: UTF8.self)
+                guard decodedText.contains("\"sites\"") || decodedText.contains("\"lives\"") else {
+                    continue
+                }
+                let candidate = extractOuterJSONObject(decodedText)
+                if let config = try? parseLooseJSON(candidate) {
+                    return config
                 }
             }
         }
         return nil
+    }
+
+    /// 截取第一个 `{` 到最后一个 `}` 之间的纯 JSON 片段，剔除首尾任何可能残留的不可见字符或乱码
+    private static func extractOuterJSONObject(_ text: String) -> String {
+        guard let first = text.firstIndex(of: "{"),
+              let last = text.lastIndex(of: "}"),
+              first < last else {
+            return text
+        }
+        return String(text[first...last])
+    }
+
+    /// 生成前 80 字符可读诊断预览
+    private static func previewText(from data: Data) -> String {
+        let prefix = data.prefix(80)
+        let text = String(decoding: prefix, as: UTF8.self)
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        return String(text.prefix(80))
     }
 
     /// 宽松 JSON 解析（剥离 BOM、// 注释、/* */ 注释及非法尾逗号）

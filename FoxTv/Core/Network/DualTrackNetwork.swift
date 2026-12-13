@@ -135,18 +135,24 @@ final class DualTrackNetwork: @unchecked Sendable {
             }
         }
 
-        // 1. 注入双轨默认 UA
-        let resolvedUA: String
-        switch track {
-        case .configFetch:
-            resolvedUA = (siteUA?.isEmpty == false ? siteUA! : configUA)
-        case .mediaOrSite:
-            resolvedUA = (siteUA?.isEmpty == false ? siteUA! : defaultSiteUA)
+        // 1. 注入双轨默认 UA（若猫源/站点 Header 中已显式返回 User-Agent，绝不强行覆盖，防止 403）
+        let hasCustomUA = (siteHeaders?.keys.contains { $0.caseInsensitiveCompare("User-Agent") == .orderedSame } == true) ||
+                          (extraHeaders?.keys.contains { $0.caseInsensitiveCompare("User-Agent") == .orderedSame } == true)
+        if !hasCustomUA {
+            let resolvedUA: String
+            switch track {
+            case .configFetch:
+                resolvedUA = (siteUA?.isEmpty == false ? siteUA! : configUA)
+            case .mediaOrSite:
+                resolvedUA = (siteUA?.isEmpty == false ? siteUA! : defaultSiteUA)
+            }
+            request.setValue(resolvedUA, forHTTPHeaderField: "User-Agent")
         }
-        request.setValue(resolvedUA, forHTTPHeaderField: "User-Agent")
 
-        // 2. 自动补充 Referer（仅站点/媒体轨道，防止防盗链）
-        if track == .mediaOrSite, let scheme = url.scheme, let host = url.host {
+        // 2. 自动补充 Referer（仅站点/媒体轨道；若猫源/站点已显式返回 Referer 则尊重原值）
+        let hasCustomReferer = (siteHeaders?.keys.contains { $0.caseInsensitiveCompare("Referer") == .orderedSame } == true) ||
+                               (extraHeaders?.keys.contains { $0.caseInsensitiveCompare("Referer") == .orderedSame } == true)
+        if track == .mediaOrSite && !hasCustomReferer, let scheme = url.scheme, let host = url.host {
             request.setValue("\(scheme)://\(host)/", forHTTPHeaderField: "Referer")
         }
 
@@ -155,7 +161,7 @@ final class DualTrackNetwork: @unchecked Sendable {
             request.setValue(originalHost, forHTTPHeaderField: "Host")
         }
 
-        // 4. 站点级 Header 覆盖
+        // 4. 站点级 Header 覆盖（完整保留猫源 play 返回的 UA / Referer / Cookie）
         siteHeaders?.forEach { key, value in
             request.setValue(value, forHTTPHeaderField: key)
         }

@@ -9,7 +9,7 @@ struct PresetSubscription: Identifiable, Hashable {
 }
 
 /// 内置主力站源与预设订阅清单
-/// 主力生态：CatPawOpen 猫源（唐三主用源二） + 原生网盘 4K + 饭太硬 P0（5 路直播、hosts、虎牙/斗鱼 drpy2）
+/// 主线架构：CatPawOpen 猫源为核心影视与网盘 4K 数据引擎 + 轻量保留饭太硬 P0（5 路直播、hosts、虎牙/斗鱼 drpy2）
 enum BuiltInSources {
 
     static let defaultCatPawURL = "http://wexfnw:wexfnw@cat.xn--4kq62z5rby2qupq9ub.top/index.js.md5"
@@ -34,7 +34,7 @@ enum BuiltInSources {
         PresetSubscription(
             name: "饭太硬主配置",
             url: AppSettings.defaultFTYConfigURL,
-            subtitle: "饭太硬 P0（5 路直播、hosts、drpy2 与原生网盘映射）"
+            subtitle: "饭太硬 P0（5 路直播、hosts、虎牙/斗鱼 drpy2）"
         )
     ]
 
@@ -93,21 +93,8 @@ enum BuiltInSources {
         )
     ]
 
-    /// 极简内置基础站源：仅保留原生网盘 4K（多多云盘）+ 饭太硬 P0 drpy2（虎牙/斗鱼）
+    /// 极简内置基础站源：仅轻量保留饭太硬 P0 虎牙/斗鱼 drpy2（主力影视与网盘 4K 全部由 CatPawOpen 猫源驱动）
     static let defaultSites: [TVBoxSite] = [
-        TVBoxSite(
-            key: "builtin_duoduo_pan",
-            name: "多多云盘",
-            type: 3,
-            api: "pan_html_native",
-            ext: "https://tv.yydsys.top",
-            extDict: ["siteUrl": "https://tv.yydsys.top"],
-            searchable: true,
-            quickSearch: true,
-            changeable: true,
-            playerType: 2,
-            timeout: 15
-        ),
         TVBoxSite(
             key: "builtin_drpy_huya",
             name: "虎牙直播",
@@ -142,46 +129,20 @@ enum BuiltInSources {
         )
     }
 
-    /// 合并外部订阅（CatPawOpen 猫源或饭太硬 TVBox 配置）中 iOS 可用站点、直播与 hosts
+    /// 合并外部订阅（CatPawOpen 猫源或饭太硬 TVBox 配置）中 iOS 真正可执行的站点、直播与 hosts
     static func mergeWithExternal(_ external: TVBoxConfig) -> TVBoxConfig {
         var mergedSites: [TVBoxSite] = []
         var seenKeys = Set<String>()
         var seenApis = Set<String>()
 
-        for site in external.sites where site.capability.isSupportedOniOS {
-            // 饭太硬配置中的网盘类站点（玩偶、聚剧四盘、盘搜、易搜、盘她、盘他、抠抠、优汐、我的云盘）映射到原生网盘 4K 引擎
-            let normalizedSite: TVBoxSite
-            if site.capability == .cloudNative && site.api.hasPrefix("csp_") {
-                var extDict = site.extDict ?? [:]
-                if extDict["siteUrl"] == nil {
-                    extDict["siteUrl"] = "https://tv.yydsys.top"
-                }
-                normalizedSite = TVBoxSite(
-                    key: site.key,
-                    name: site.name,
-                    type: 3,
-                    api: "pan_html_native",
-                    ext: extDict["siteUrl"],
-                    extDict: extDict,
-                    searchable: true,
-                    quickSearch: site.quickSearch,
-                    changeable: true,
-                    playerType: 2,
-                    timeout: 15,
-                    ua: site.ua,
-                    headers: site.headers
-                )
-            } else {
-                normalizedSite = site
-            }
-
-            let apiKey = "\(normalizedSite.api)|\(normalizedSite.ext ?? "")|\(normalizedSite.catPawOpenPath ?? "")"
-            if seenKeys.insert(normalizedSite.key).inserted && seenApis.insert(apiKey).inserted {
-                mergedSites.append(normalizedSite)
+        for site in external.sites where site.capability == .catPawOpen || site.capability == .cms || site.capability == .drpyJS {
+            let apiKey = "\(site.api)|\(site.ext ?? "")|\(site.catPawOpenPath ?? "")"
+            if seenKeys.insert(site.key).inserted && seenApis.insert(apiKey).inserted {
+                mergedSites.append(site)
             }
         }
 
-        // 追加极简内置基础源（多多云盘 + 虎牙/斗鱼 drpy2，避免重复）
+        // 追加轻量内置 drpy2（虎牙/斗鱼，避免重复）
         for site in defaultSites {
             let apiKey = "\(site.api)|\(site.ext ?? "")|\(site.catPawOpenPath ?? "")"
             if seenKeys.insert(site.key).inserted && seenApis.insert(apiKey).inserted {

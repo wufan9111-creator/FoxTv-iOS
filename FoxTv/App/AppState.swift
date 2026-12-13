@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import WebKit
+import Security
 
 @MainActor
 final class AppState: ObservableObject {
@@ -13,7 +14,6 @@ final class AppState: ObservableObject {
 
     @Published var watchHistory: [WatchHistoryItem] = []
     @Published var favorites: [FavoriteItem] = []
-    @Published var cloudAccounts: [CloudAccount] = []
     @Published var availableUpdate: AppReleaseInfo?
 
     @Published var activePlayback: PlaybackRequest?
@@ -54,8 +54,6 @@ final class AppState: ObservableObject {
            let decoded = try? JSONDecoder().decode([FavoriteItem].self, from: data) {
             self.favorites = decoded
         }
-
-        self.cloudAccounts = CloudDriveService.shared.allAccounts()
 
         DualTrackNetwork.shared.update(settings: self.settings, hosts: self.config.hosts)
         LocalProxyServer.shared.startIfNeeded()
@@ -132,16 +130,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    func refreshCloudAccounts() {
-        cloudAccounts = CloudDriveService.shared.allAccounts()
-    }
-
-    /// 一键清除所有网盘账号与登录状态（Keychain + WKWebView Cookie/存储 + 猫源本地持久化配置）
+    /// 一键清除所有网盘账号与登录状态（WKWebView Cookie/存储 + 猫源本地持久化配置 + 遗留 Keychain 凭证）
     func clearAllCloudAccountsAndWebData() async {
-        for drive in CloudDriveType.allCases {
-            CloudDriveService.shared.removeAccount(for: drive)
-        }
-        refreshCloudAccounts()
+        // 清理遗留的 Keychain 项
+        let secQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.foxtv.ios.clouddrive"
+        ]
+        SecItemDelete(secQuery as CFDictionary)
 
         // 清除 WKWebView 所有 Cookie 与本地存储
         let dataStore = WKWebsiteDataStore.default()

@@ -31,7 +31,7 @@ struct VideoDetailView: View {
                             }
                             .buttonStyle(.borderedProminent)
 
-                            if errorMessage.contains("配置中心") {
+                            if errorMessage.contains("配置中心") || errorMessage.contains("网盘") || errorMessage.localizedCaseInsensitiveContains("cookie") {
                                 Button("打开配置中心") {
                                     Task { await openConfigCenter(hint: errorMessage) }
                                 }
@@ -231,16 +231,7 @@ struct VideoDetailView: View {
             key: item.siteKey,
             name: item.siteName,
             type: 3,
-            api: CloudDriveService.shared.isCloudShareURL(item.id) ? "pan_native" : "",
-            ext: nil,
-            extDict: nil,
-            searchable: true,
-            quickSearch: true,
-            changeable: false,
-            playerType: nil,
-            timeout: 15,
-            ua: nil,
-            headers: nil
+            api: ""
         )
 
         do {

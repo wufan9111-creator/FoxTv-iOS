@@ -1,49 +1,43 @@
 import Foundation
 
-/// 统一站点调度与流式多源并发聚合搜索引擎
+/// 统一站点调度与流式多源并发聚合搜索引擎（猫抓 CatPawOpen 单主线 + drpy2 / CMS 兼容）
 enum SiteEngine {
 
     static func fetchHome(site: TVBoxSite) async throws -> ([VideoCategory], [VideoItem]) {
         switch site.capability {
-        case .cms:
-            return try await CMSClient.fetchHome(site: site)
-        case .drpyJS:
-            return try await DrpyJSEngine.shared.fetchHome(site: site)
         case .catPawOpen:
             return try await CatPawOpenRuntime.shared.fetchHome(site: site)
-        case .cloudNative:
-            return await PanSearchService.shared.fetchHome(site: site)
-        case .bilibili, .t4Remote, .jarUnsupported:
+        case .drpyJS:
+            return try await DrpyJSEngine.shared.fetchHome(site: site)
+        case .cms:
+            return try await CMSClient.fetchHome(site: site)
+        case .cloudNative, .bilibili, .t4Remote, .jarUnsupported:
             return ([], [])
         }
     }
 
     static func fetchCategory(site: TVBoxSite, categoryId: String, page: Int) async throws -> [VideoItem] {
         switch site.capability {
-        case .cms:
-            return try await CMSClient.fetchCategory(site: site, categoryId: categoryId, page: page)
-        case .drpyJS:
-            return try await DrpyJSEngine.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .catPawOpen:
             return try await CatPawOpenRuntime.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
-        case .cloudNative:
-            return await PanSearchService.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
-        case .bilibili, .t4Remote, .jarUnsupported:
+        case .drpyJS:
+            return try await DrpyJSEngine.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
+        case .cms:
+            return try await CMSClient.fetchCategory(site: site, categoryId: categoryId, page: page)
+        case .cloudNative, .bilibili, .t4Remote, .jarUnsupported:
             return []
         }
     }
 
     static func fetchDetail(site: TVBoxSite, vodId: String) async throws -> VideoDetail {
         switch site.capability {
-        case .cms:
-            return try await CMSClient.fetchDetail(site: site, vodId: vodId)
-        case .drpyJS:
-            return try await DrpyJSEngine.shared.fetchDetail(site: site, vodId: vodId)
         case .catPawOpen:
             return try await CatPawOpenRuntime.shared.fetchDetail(site: site, vodId: vodId)
-        case .cloudNative:
-            return try await PanSearchService.shared.resolveShareDetail(site: site, vodId: vodId)
-        case .bilibili, .t4Remote, .jarUnsupported:
+        case .drpyJS:
+            return try await DrpyJSEngine.shared.fetchDetail(site: site, vodId: vodId)
+        case .cms:
+            return try await CMSClient.fetchDetail(site: site, vodId: vodId)
+        case .cloudNative, .bilibili, .t4Remote, .jarUnsupported:
             throw URLError(.unsupportedURL)
         }
     }
@@ -51,7 +45,7 @@ enum SiteEngine {
     /// 流式多源并发聚合搜索：
     /// 1. 严格过滤不可搜、豆瓣、配置中心、我的网盘与公告占位项；
     /// 2. 每站 8 秒独立超时保护，超时自动取消不拖慢全局；
-    /// 3. 哪个站点先返回结果立刻 yield，UI 实时渲染，告别死等转圈。
+    /// 3. 哪个站点先返回结果立刻 yield，UI 实时渲染。
     static func aggregateSearchStream(
         keyword: String,
         sites: [TVBoxSite],
@@ -102,14 +96,12 @@ enum SiteEngine {
         await withTaskGroup(of: [VideoItem].self) { group in
             group.addTask {
                 switch site.capability {
-                case .cms:
-                    return (try? await CMSClient.search(site: site, keyword: keyword)) ?? []
-                case .drpyJS:
-                    return (try? await DrpyJSEngine.shared.search(site: site, keyword: keyword)) ?? []
                 case .catPawOpen:
                     return (try? await CatPawOpenRuntime.shared.search(site: site, keyword: keyword)) ?? []
-                case .cloudNative:
-                    return await PanSearchService.shared.searchAsVideos(keyword: keyword, site: site)
+                case .drpyJS:
+                    return (try? await DrpyJSEngine.shared.search(site: site, keyword: keyword)) ?? []
+                case .cms:
+                    return (try? await CMSClient.search(site: site, keyword: keyword)) ?? []
                 default:
                     return []
                 }
