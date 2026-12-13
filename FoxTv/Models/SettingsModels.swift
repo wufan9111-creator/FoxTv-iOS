@@ -58,7 +58,7 @@ struct AppSettings: Codable, Equatable {
     // MARK: 双轨 UA 策略（默认严格遵守 AGENTS.md）
     static let defaultConfigUA = "okhttp/3.12.13"
     static let defaultMediaUA = "Mozilla/5.0 (Linux; Android 12; HD1900 Build/SKQ1.211113.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/97.0.4692.98 Mobile Safari/537.36"
-    static let defaultFTYConfigURL = "http://www.饭太硬.cc/tv"
+    static let defaultFTYConfigURL = "http://www.xn--sss604efuw.cc/tv"
 
     var configFetchUA: String = AppSettings.defaultConfigUA
     var defaultSiteUA: String = AppSettings.defaultMediaUA

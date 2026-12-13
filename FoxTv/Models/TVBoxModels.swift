@@ -137,6 +137,44 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         }
         return .jarUnsupported
     }
+
+    /// 是否为豆瓣片单推荐站（仅作海报推荐墙，点击影片直接触发全站聚合搜索，不请求 detail）
+    var isDoubanSite: Bool {
+        let k = key.lowercased()
+        let a = api.lowercased()
+        let p = (catPawOpenPath ?? "").lowercased()
+        return name.contains("豆瓣") || k.contains("douban") || a.contains("douban") || p.contains("douban") || k.contains("doudou")
+    }
+
+    /// 是否为非影视公告/日期占位条目（切源列表自动隐藏）
+    var isNoticePlaceholder: Bool {
+        let lowerName = name.lowercased()
+        let lowerKey = key.lowercased()
+        let noticeKeywords = [
+            "日期:", "日期：", "请勿信", "视频中任何广告", "勿信广告", "更新日期", "公告", "公众号", "防失联"
+        ]
+        if noticeKeywords.contains(where: { name.contains($0) || lowerName.contains($0) }) {
+            return true
+        }
+        if lowerKey == "cc" && name.contains("广告") {
+            return true
+        }
+        // 类似 "20260412" 纯日期占位名
+        if name.range(of: #"^(?:日期[:：]?)?\s*20\d{6}"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// 是否为 CatPawOpen 本地配置中心站点（如「配置|中心」）
+    var isConfigCenterSite: Bool {
+        let k = key.lowercased()
+        let p = (catPawOpenPath ?? "").lowercased()
+        return (name.contains("配置") && name.contains("中心")) ||
+               k.contains("wexconfig") ||
+               p.contains("wexconfig") ||
+               p.contains("/config")
+    }
 }
 
 struct TVBoxLiveSource: Identifiable, Codable, Equatable, Hashable {

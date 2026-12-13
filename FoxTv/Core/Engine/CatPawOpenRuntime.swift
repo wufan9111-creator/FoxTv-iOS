@@ -48,6 +48,7 @@ actor CatPawOpenRuntime {
     private var controlTask: Task<Control, Error>?
     private var relistenTask: Task<Control, Error>?
     private var localBundlePathCache: [String: URL] = [:]
+    private var lastKnownConfigCenterURL: URL?
 
     private let loopbackSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -126,6 +127,11 @@ actor CatPawOpenRuntime {
 
     func fetchHome(site: TVBoxSite) async throws -> ([VideoCategory], [VideoItem]) {
         let json = try await invokeSpider(site: site, params: ["ac": "home"])
+        if let rawData = try? JSONSerialization.data(withJSONObject: json),
+           let rawText = String(data: rawData, encoding: .utf8),
+           let foundURL = Self.extractConfigCenterURL(from: rawText) {
+            lastKnownConfigCenterURL = foundURL
+        }
         let cats: [VideoCategory] = (json["class"] as? [[String: Any]] ?? []).compactMap { item in
             let id = str(item["type_id"])
             let name = str(item["type_name"])
@@ -160,6 +166,11 @@ actor CatPawOpenRuntime {
             "ac": "detail",
             "ids": vodId
         ])
+        if let rawData = try? JSONSerialization.data(withJSONObject: json),
+           let rawText = String(data: rawData, encoding: .utf8),
+           let foundURL = Self.extractConfigCenterURL(from: rawText) {
+            lastKnownConfigCenterURL = foundURL
+        }
         guard let list = json["list"] as? [[String: Any]], let first = list.first else {
             throw CatPawError.nodeFailed("未获取到详情数据")
         }
@@ -217,6 +228,66 @@ actor CatPawOpenRuntime {
             for (k, v) in hObj { headers[k] = "\(v)" }
         }
         return (urlStr, headers)
+    }
+
+    // MARK: - CatPawOpen 本地配置中心地址解析
+
+    /// 从文本或错误文案中提取本地配置中心地址（如 http://127.0.0.1:52380/website）
+    static func extractConfigCenterURL(from text: String) -> URL? {
+        let pattern = #"http://(?:127\.0\.0\.1|localhost|\d{1,3}(?:\.\d{1,3}){3}):\d+(?:/[A-Za-z0-9._~%/?#&=+:@!$*,;-]*)?"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else {
+            return nil
+        }
+        var raw = String(text[range])
+        // 排除媒体代理路径 /spider/.../proxy/...
+        if raw.contains("/proxy/") { return nil }
+        // 若返回局域网 IP，统一转为 127.0.0.1 以便本机内置 WebView 直接访问
+        if let url = URL(string: raw),
+           let host = url.host,
+           host != "127.0.0.1" && host != "localhost",
+           var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comps.host = "127.0.0.1"
+            if let local = comps.url { return local }
+        }
+        if raw.hasSuffix(".") || raw.hasSuffix("。") {
+            raw.removeLast()
+        }
+        return URL(string: raw)
+    }
+
+    /// 主动探测指定猫源的配置中心地址（支持点击「配置|中心」站点或网盘报错提示时一键打开）
+    func resolveConfigCenterURL(for site: TVBoxSite?, hintText: String? = nil) async -> URL? {
+        if let hint = hintText, let url = Self.extractConfigCenterURL(from: hint) {
+            lastKnownConfigCenterURL = url
+            return url
+        }
+        if let cached = lastKnownConfigCenterURL {
+            return cached
+        }
+        if let site, site.capability == .catPawOpen {
+            // 先查 home，若其中有首条入口则再请求一次 detail（wex/猫源通常在 detail 中返回 /website 链接）
+            if let homeJson = try? await invokeSpider(site: site, params: ["ac": "home"]) {
+                if let d = try? JSONSerialization.data(withJSONObject: homeJson),
+                   let t = String(data: d, encoding: .utf8),
+                   let url = Self.extractConfigCenterURL(from: t) {
+                    lastKnownConfigCenterURL = url
+                    return url
+                }
+                if let list = homeJson["list"] as? [[String: Any]],
+                   let firstId = list.first.map({ str($0["vod_id"]) }),
+                   !firstId.isEmpty,
+                   let detailJson = try? await invokeSpider(site: site, params: ["ac": "detail", "ids": firstId]),
+                   let d = try? JSONSerialization.data(withJSONObject: detailJson),
+                   let t = String(data: d, encoding: .utf8),
+                   let url = Self.extractConfigCenterURL(from: t) {
+                    lastKnownConfigCenterURL = url
+                    return url
+                }
+            }
+        }
+        return lastKnownConfigCenterURL
     }
 
     // MARK: - 下载、MD5 校验与本地 Node 通信

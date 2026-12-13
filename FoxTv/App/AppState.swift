@@ -60,9 +60,9 @@ final class AppState: ObservableObject {
         LocalProxyServer.shared.startIfNeeded()
     }
 
-    /// 所有真正在 iOS 端可用的站点列表
+    /// 所有真正在 iOS 端可用的站点列表（自动过滤日期/广告公告占位条目）
     var usableSites: [TVBoxSite] {
-        config.sites.filter { $0.capability.isSupportedOniOS }
+        config.sites.filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
     }
 
     var activeSite: TVBoxSite? {

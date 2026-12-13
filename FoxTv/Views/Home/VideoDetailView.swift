@@ -8,6 +8,7 @@ struct VideoDetailView: View {
     @State private var selectedRouteIndex = 0
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var configCenterTarget: IdentifiableURL?
 
     var body: some View {
         ScrollView {
@@ -22,10 +23,21 @@ struct VideoDetailView: View {
                         Text(errorMessage)
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        Button("重新加载") {
-                            Task { await loadDetail() }
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                        HStack(spacing: 12) {
+                            Button("重新加载") {
+                                Task { await loadDetail() }
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            if errorMessage.contains("配置中心") {
+                                Button("打开配置中心") {
+                                    Task { await openConfigCenter(hint: errorMessage) }
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 30)
@@ -38,6 +50,17 @@ struct VideoDetailView: View {
                                 .font(.footnote)
                                 .foregroundColor(.secondary)
                                 .lineSpacing(4)
+
+                            if detail.synopsis.contains("配置中心") || detail.remarks.contains("配置中心") ||
+                               CatPawOpenRuntime.extractConfigCenterURL(from: detail.synopsis + "\n" + detail.remarks) != nil {
+                                Button {
+                                    Task { await openConfigCenter(hint: detail.synopsis + "\n" + detail.remarks) }
+                                } label: {
+                                    Label("打开猫源配置中心", systemImage: "safari")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .padding(.top, 6)
+                            }
                         }
                         .padding(.horizontal, 16)
                     }
@@ -58,6 +81,17 @@ struct VideoDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await loadDetail()
+        }
+        .sheet(item: $configCenterTarget) { target in
+            InAppWebViewSheet(url: target.url, title: "猫源配置中心")
+        }
+    }
+
+    private func openConfigCenter(hint: String) async {
+        let configSite = appState.config.sites.first(where: { $0.isConfigCenterSite })
+            ?? appState.config.sites.first(where: { $0.key == item.siteKey })
+        if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: configSite, hintText: hint) {
+            configCenterTarget = IdentifiableURL(url: url)
         }
     }
 

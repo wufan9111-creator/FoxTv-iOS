@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// 「我的」Tab：品牌信息、TVBox 订阅配置管理、网盘 4K、观看历史、收藏、设置与更新检查
+/// 「我的」Tab：品牌信息、电视直播、网盘 4K、观看历史、收藏与设置（已隐藏手动配置订阅入口）
 struct ProfileView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var showConfigImport = false
 
     var body: some View {
         NavigationStack {
@@ -46,37 +45,6 @@ struct ProfileView: View {
                             }
                         }
                         .padding(.vertical, 4)
-                    }
-                }
-
-                // 配置订阅
-                Section("TVBox 订阅配置") {
-                    Button {
-                        showConfigImport = true
-                    } label: {
-                        HStack {
-                            Label("配置订阅地址", systemImage: "link.badge.plus")
-                            Spacer()
-                            if appState.isLoadingConfig {
-                                ProgressView()
-                            } else {
-                                Text("\(appState.usableSites.count) 个可用站点")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-
-                    Button {
-                        Task { await appState.importConfig(from: appState.configURL) }
-                    } label: {
-                        Label("热更新外部订阅与 JS 源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-
-                    Button {
-                        appState.resetToBuiltInSources()
-                    } label: {
-                        Label("恢复内置纯净站源", systemImage: "sparkles")
                     }
                 }
 
@@ -141,10 +109,6 @@ struct ProfileView: View {
                 }
             }
             .navigationTitle("我的")
-            .sheet(isPresented: $showConfigImport) {
-                ConfigImportSheet()
-                    .environmentObject(appState)
-            }
         }
     }
 }

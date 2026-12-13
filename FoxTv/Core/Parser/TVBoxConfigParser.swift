@@ -62,15 +62,13 @@ enum TVBoxConfigParser {
         return try parseLooseJSON(trimmed)
     }
 
-    /// 提取饭太硬等图片伪装配置：`[A-Za-z0-9]{8}**` 之后的 Base64 内容
+    /// 提取饭太硬等图片伪装配置：遍历所有 `[A-Za-z0-9]{8}**` 匹配位置，清洗空白/非 Base64 字符并自动补齐 `=` padding 后解码
     static func extractDisguisedBase64JSON(from data: Data) -> String? {
-        // 在字节流中查找 "**" (0x2A, 0x2A)
         let bytes = [UInt8](data)
         guard bytes.count > 16 else { return nil }
 
         for idx in 8..<(bytes.count - 2) {
             if bytes[idx] == 0x2A && bytes[idx + 1] == 0x2A {
-                // 检查前 8 字节是否为 [A-Za-z0-9]
                 var validPrefix = true
                 for p in (idx - 8)..<idx {
                     let b = bytes[p]
@@ -80,15 +78,33 @@ enum TVBoxConfigParser {
                         break
                     }
                 }
-                if validPrefix {
-                    let payloadBytes = Array(bytes[(idx + 2)...])
-                    let payloadStr = String(decoding: payloadBytes, as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let decodedData = Data(base64Encoded: payloadStr, options: .ignoreUnknownCharacters) {
-                        let decodedText = String(decoding: decodedData, as: UTF8.self)
-                        if decodedText.contains("{") {
-                            return decodedText
-                        }
+                guard validPrefix else { continue }
+
+                // 仅保留合法 Base64 字符（A-Z, a-z, 0-9, +, /, =），避免末尾残留非 Base64 噪声导致解码失败
+                var cleanBytes: [UInt8] = []
+                cleanBytes.reserveCapacity(bytes.count - (idx + 2))
+                for b in bytes[(idx + 2)...] {
+                    let isB64 = (b >= 65 && b <= 90) ||
+                                (b >= 97 && b <= 122) ||
+                                (b >= 48 && b <= 57) ||
+                                b == 43 || b == 47 || b == 61 // + / =
+                    if isB64 {
+                        cleanBytes.append(b)
+                    }
+                }
+                guard cleanBytes.count >= 16 else { continue }
+
+                // 自动补齐 '=' padding 至 4 的倍数
+                let rem = cleanBytes.count % 4
+                if rem != 0 {
+                    cleanBytes.append(contentsOf: repeatElement(UInt8(61), count: 4 - rem))
+                }
+
+                let payloadStr = String(decoding: cleanBytes, as: UTF8.self)
+                if let decodedData = Data(base64Encoded: payloadStr, options: .ignoreUnknownCharacters) {
+                    let decodedText = String(decoding: decodedData, as: UTF8.self)
+                    if decodedText.contains("\"sites\"") || decodedText.contains("\"lives\"") || decodedText.contains("{") {
+                        return decodedText
                     }
                 }
             }
@@ -96,9 +112,10 @@ enum TVBoxConfigParser {
         return nil
     }
 
-    /// 宽松 JSON 解析（剥离 // 注释、/* */ 注释及非法尾逗号）
+    /// 宽松 JSON 解析（剥离 BOM、// 注释、/* */ 注释及非法尾逗号）
     static func parseLooseJSON(_ raw: String) throws -> TVBoxConfig {
-        let cleaned = stripJSONCommentsAndTrailingCommas(raw)
+        let withoutBOM = raw.replacingOccurrences(of: "\u{FEFF}", with: "")
+        let cleaned = stripJSONCommentsAndTrailingCommas(withoutBOM)
         guard let jsonData = cleaned.data(using: .utf8) else {
             throw TVBoxConfigError.invalidData
         }

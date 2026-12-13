@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 清爽首页：左上角 Logo 切源 + 搜索框 + 订阅导入；下方直接展示当前站点的真实分类、轮播与片单墙
+/// 清爽首页：左上角 Logo 一键切源 + 全站聚合搜索；毛玻璃卡片式轮播 + 站点分类片单墙 + 豆瓣跳聚合搜索 + 猫源配置中心直达
 struct HomeView: View {
     @EnvironmentObject private var appState: AppState
 
     @State private var categories: [VideoCategory] = []
-    @State private var selectedCategoryId: String? = nil // nil 表示当前站点“全部/推荐”
+    @State private var selectedCategoryId: String? = nil // nil 表示当前站点“推荐/全部”
     @State private var videos: [VideoItem] = []
     @State private var currentPage: Int = 1
     @State private var isLoading: Bool = false
@@ -14,13 +14,19 @@ struct HomeView: View {
 
     @State private var showSitePicker = false
     @State private var showSearch = false
-    @State private var showConfigImport = false
+    @State private var searchPresetKeyword = ""
+    @State private var configCenterTarget: IdentifiableURL?
+    @State private var detectedConfigCenterURL: URL?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12)
     ]
+
+    private var isActiveDouban: Bool {
+        appState.activeSite?.isDoubanSite == true
+    }
 
     var body: some View {
         NavigationStack {
@@ -30,6 +36,11 @@ struct HomeView: View {
 
                     if !categories.isEmpty {
                         categoryTabStrip
+                    }
+
+                    // 当前为「配置|中心」站点或检测到猫源配置中心入口时，展示一键打开卡片
+                    if appState.activeSite?.isConfigCenterSite == true || detectedConfigCenterURL != nil {
+                        configCenterBanner
                     }
 
                     if isLoading && videos.isEmpty {
@@ -59,25 +70,30 @@ struct HomeView: View {
             .background(Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea())
             .navigationBarHidden(true)
             .task(id: "\(appState.configURL)|\(appState.activeSite?.key ?? "")") {
+                // 切源立即清空上一个站点的分类条与片单，防止顶部标签残留
+                categories = []
+                videos = []
                 selectedCategoryId = nil
                 currentPage = 1
+                loadError = nil
+                detectedConfigCenterURL = nil
                 await loadCurrentSiteHome()
             }
             .sheet(isPresented: $showSitePicker) {
                 SitePickerSheet()
                     .environmentObject(appState)
             }
-            .sheet(isPresented: $showConfigImport) {
-                ConfigImportSheet()
-                    .environmentObject(appState)
+            .sheet(item: $configCenterTarget) { target in
+                InAppWebViewSheet(url: target.url, title: "猫源配置中心")
             }
             .navigationDestination(isPresented: $showSearch) {
-                SearchView()
+                SearchView(initialKeyword: searchPresetKeyword)
                     .environmentObject(appState)
             }
         }
     }
 
+    // 顶栏仅保留左上角 Logo 切源 + 全站聚合搜索框（已隐藏手动扫码导入按钮）
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
             Button {
@@ -103,6 +119,7 @@ struct HomeView: View {
             }
 
             Button {
+                searchPresetKeyword = ""
                 showSearch = true
             } label: {
                 HStack(spacing: 6) {
@@ -118,19 +135,34 @@ struct HomeView: View {
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.08), in: Capsule())
             }
-
-            Button {
-                showConfigImport = true
-            } label: {
-                Image(systemName: "qrcode.viewfinder")
-                    .font(.title3)
-                    .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.1), in: Circle())
-            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
+    }
+
+    private var configCenterBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "gearshape.2.fill")
+                .font(.title2)
+                .foregroundColor(.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("CatPawOpen 本地配置中心")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                Text("打开本地网页登录配置夸克 / UC / 百度等网盘 Cookie")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button("打开配置中心") {
+                Task { await openConfigCenter() }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 16)
     }
 
     private var categoryTabStrip: some View {
@@ -175,81 +207,167 @@ struct HomeView: View {
         Array(videos.filter { !$0.posterURL.isEmpty }.prefix(5))
     }
 
+    /// 毛玻璃卡片式轮播图：底层模糊氛围底图 + 左侧完整竖版海报(96x140) + 右侧标题/评分/备注，任意机型比例协调不变形
     private var bannerCarousel: some View {
         TabView {
             ForEach(bannerItems) { item in
-                NavigationLink {
-                    VideoDetailView(item: item)
-                } label: {
-                    ZStack(alignment: .bottomLeading) {
-                        CachedAsyncImage(
-                            urlString: item.posterURL,
-                            siteUA: appState.activeSite?.ua,
-                            siteHeaders: appState.activeSite?.headers
-                        ) {
-                            LinearGradient(
-                                colors: [Color.accentColor.opacity(0.35), Color.black],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
+                Group {
+                    if isActiveDouban {
+                        Button {
+                            searchPresetKeyword = item.title
+                            showSearch = true
+                        } label: {
+                            bannerCardContent(item: item)
                         }
-                        .frame(height: 185)
-                        .clipped()
-
-                        LinearGradient(
-                            colors: [.clear, Color.black.opacity(0.85)],
-                            startPoint: .center,
-                            endPoint: .bottom
-                        )
-
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title)
-                                    .font(.headline.bold())
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                if !item.remarks.isEmpty {
-                                    Text(item.remarks)
-                                        .font(.caption)
-                                        .foregroundColor(.white.opacity(0.8))
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if let res = item.resolutionTag {
-                                Text(res)
-                                    .font(.caption.bold())
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.orange, in: Capsule())
-                            }
+                        .buttonStyle(.plain)
+                    } else {
+                        NavigationLink {
+                            VideoDetailView(item: item)
+                        } label: {
+                            bannerCardContent(item: item)
                         }
-                        .padding(14)
+                        .buttonStyle(.plain)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 16)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 195)
+        .frame(maxWidth: .infinity)
+        .frame(height: 184)
+    }
+
+    private func bannerCardContent(item: VideoItem) -> some View {
+        ZStack {
+            // 底层：铺满海报 + 高斯模糊 + 深色半透明氛围蒙层
+            CachedAsyncImage(
+                urlString: item.posterURL,
+                siteUA: appState.activeSite?.ua,
+                siteHeaders: appState.activeSite?.headers
+            ) {
+                LinearGradient(
+                    colors: [Color.accentColor.opacity(0.35), Color.black],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 172)
+            .blur(radius: 22)
+            .clipped()
+            .overlay(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.55), Color.black.opacity(0.72)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+
+            // 前景：左侧完整圆角竖版海报 + 右侧标题与胶囊标签
+            HStack(spacing: 14) {
+                CachedAsyncImage(
+                    urlString: item.posterURL,
+                    siteUA: appState.activeSite?.ua,
+                    siteHeaders: appState.activeSite?.headers
+                ) {
+                    ZStack {
+                        Color.white.opacity(0.1)
+                        Image(systemName: "film")
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .frame(width: 96, height: 140)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 4)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(item.title)
+                        .font(.headline.bold())
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    HStack(spacing: 6) {
+                        if let rating = item.rating, !rating.isEmpty {
+                            Text("评分 \(rating)")
+                                .font(.caption2.bold())
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.orange, in: Capsule())
+                        }
+                        if let res = item.resolutionTag {
+                            Text(res)
+                                .font(.caption2.bold())
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+                        if !item.remarks.isEmpty {
+                            Text(item.remarks)
+                                .font(.caption2.weight(.medium))
+                                .foregroundColor(.white.opacity(0.9))
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.16), in: Capsule())
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: isActiveDouban ? "magnifyingglass" : "play.circle.fill")
+                            .font(.caption)
+                        Text(isActiveDouban ? "点击全站聚合搜索" : "点击查看详情播放")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundColor(.white.opacity(0.8))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+            }
+            .padding(.horizontal, 14)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 172)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.12), lineWidth: 0.8)
+        )
     }
 
     private var posterGrid: some View {
         LazyVGrid(columns: columns, spacing: 14) {
             ForEach(videos) { item in
-                NavigationLink {
-                    VideoDetailView(item: item)
-                } label: {
-                    PosterCardView(
-                        item: item,
-                        siteUA: appState.activeSite?.ua,
-                        siteHeaders: appState.activeSite?.headers
-                    )
+                if isActiveDouban {
+                    // 豆瓣推荐墙：点击直接跳转 SearchView 触发全站并发聚合搜索
+                    Button {
+                        searchPresetKeyword = item.title
+                        showSearch = true
+                    } label: {
+                        PosterCardView(
+                            item: item,
+                            siteUA: appState.activeSite?.ua,
+                            siteHeaders: appState.activeSite?.headers
+                        )
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        VideoDetailView(item: item)
+                    } label: {
+                        PosterCardView(
+                            item: item,
+                            siteUA: appState.activeSite?.ua,
+                            siteHeaders: appState.activeSite?.headers
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 16)
@@ -290,6 +408,13 @@ struct HomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
+                if message.contains("配置中心") || appState.activeSite?.capability == .catPawOpen {
+                    Button("打开配置中心") {
+                        Task { await openConfigCenter(hint: message) }
+                    }
+                    .buttonStyle(.bordered)
+                }
+
                 Button("切换站点") {
                     showSitePicker = true
                 }
@@ -308,26 +433,55 @@ struct HomeView: View {
             Text("当前站点暂无片单，请点击左上角切换其他站点")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
-            Button("选择其他站点") {
-                showSitePicker = true
+            HStack(spacing: 12) {
+                if appState.activeSite?.isConfigCenterSite == true {
+                    Button("打开配置中心") {
+                        Task { await openConfigCenter() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button("选择其他站点") {
+                    showSitePicker = true
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 50)
     }
 
+    private func openConfigCenter(hint: String? = nil) async {
+        let configSite = appState.config.sites.first(where: { $0.isConfigCenterSite }) ?? appState.activeSite
+        if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: configSite, hintText: hint) {
+            self.detectedConfigCenterURL = url
+            self.configCenterTarget = IdentifiableURL(url: url)
+        } else {
+            self.loadError = "暂未获取到猫源配置中心地址，请确认当前已切换至 CatPawOpen 猫源订阅（主用源二）"
+        }
+    }
+
     private func loadCurrentSiteHome() async {
         guard let site = appState.activeSite else { return }
-        isLoading = true
+        // 加载开始前清空上一个站点的残留状态
+        categories = []
+        videos = []
+        selectedCategoryId = nil
         loadError = nil
+        detectedConfigCenterURL = nil
+        isLoading = true
         defer { isLoading = false }
+
+        // 若直接切到「配置|中心」站点，顺带探测配置中心本地地址
+        if site.isConfigCenterSite {
+            if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: site) {
+                detectedConfigCenterURL = url
+            }
+        }
 
         do {
             let (cats, list) = try await SiteEngine.fetchHome(site: site)
             self.categories = cats
             if list.isEmpty, let firstCat = cats.first {
-                // 部分站点（如虎牙/斗鱼 drpy2）首页仅返回分类列表，自动拉取首个分类内容
                 self.selectedCategoryId = firstCat.id
                 let catList = try await SiteEngine.fetchCategory(site: site, categoryId: firstCat.id, page: 1)
                 self.videos = catList
