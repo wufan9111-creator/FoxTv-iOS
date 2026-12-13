@@ -58,7 +58,7 @@ struct HomeView: View {
             }
             .background(Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea())
             .navigationBarHidden(true)
-            .task(id: appState.activeSite?.key) {
+            .task(id: "\(appState.configURL)|\(appState.activeSite?.key ?? "")") {
                 selectedCategoryId = nil
                 currentPage = 1
                 await loadCurrentSiteHome()
@@ -326,7 +326,14 @@ struct HomeView: View {
         do {
             let (cats, list) = try await SiteEngine.fetchHome(site: site)
             self.categories = cats
-            self.videos = list
+            if list.isEmpty, let firstCat = cats.first {
+                // 部分站点（如虎牙/斗鱼 drpy2）首页仅返回分类列表，自动拉取首个分类内容
+                self.selectedCategoryId = firstCat.id
+                let catList = try await SiteEngine.fetchCategory(site: site, categoryId: firstCat.id, page: 1)
+                self.videos = catList
+            } else {
+                self.videos = list
+            }
         } catch {
             self.loadError = "加载「\(site.name)」失败：\(error.localizedDescription)"
             self.videos = []

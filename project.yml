@@ -44,8 +44,6 @@ targets:
       - path: FoxTv/Resources/NodeHost
         type: folder
         buildPhase: resources
-    info:
-      path: FoxTv/Resources/Info.plist
     dependencies:
       - package: MPVKit
         product: MPVKit-GPL

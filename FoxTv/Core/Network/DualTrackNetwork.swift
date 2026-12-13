@@ -101,7 +101,8 @@ final class DualTrackNetwork: @unchecked Sendable {
         siteUA: String? = nil,
         siteHeaders: [String: String]? = nil,
         extraHeaders: [String: String]? = nil,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        applyHosts: Bool = true
     ) -> URLRequest {
         lock.lock()
         let configUA = _configUA
@@ -113,7 +114,7 @@ final class DualTrackNetwork: @unchecked Sendable {
         var targetURL = url
         var originalHost: String?
 
-        if let host = url.host?.lowercased(), let mapped = hostsMap[host], !mapped.isEmpty {
+        if applyHosts, let host = url.host?.lowercased(), let mapped = hostsMap[host], !mapped.isEmpty {
             if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 originalHost = url.host
                 comps.host = mapped
@@ -208,13 +209,35 @@ final class DualTrackNetwork: @unchecked Sendable {
             siteUA: siteUA,
             siteHeaders: siteHeaders,
             extraHeaders: extraHeaders,
-            timeout: timeout
+            timeout: timeout,
+            applyHosts: true
         )
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw URLError(.badServerResponse)
+            }
+            return (data, http)
+        } catch {
+            // 如果 hosts 映射导致 TLS 证书不匹配或连接失败，自动回退直连原域名重试一次
+            if request.url?.host != url.host {
+                let fallbackRequest = buildRequest(
+                    url: url,
+                    track: track,
+                    siteUA: siteUA,
+                    siteHeaders: siteHeaders,
+                    extraHeaders: extraHeaders,
+                    timeout: timeout,
+                    applyHosts: false
+                )
+                let (data, response) = try await session.data(for: fallbackRequest)
+                guard let http = response as? HTTPURLResponse else {
+                    throw URLError(.badServerResponse)
+                }
+                return (data, http)
+            }
+            throw error
         }
-        return (data, http)
     }
 
     func fetchText(
