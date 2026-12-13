@@ -1,0 +1,22 @@
+# Xcode / Swift
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+Package.resolved
+build/
+Payload/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# 字体（由 GitHub Actions 构建时自动下载嵌入，避免仓库体积膨胀）
+FoxTv/Resources/Fonts/*.ttf
+FoxTv/Resources/Fonts/*.otf
+
+# OS / 临时目录
+.DS_Store
+Thumbs.db
+ref/
