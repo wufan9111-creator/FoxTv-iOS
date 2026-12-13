@@ -195,6 +195,7 @@ final class CloudDriveService: @unchecked Sendable {
         tokenReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
         tokenReq.setValue(account.cookie, forHTTPHeaderField: "Cookie")
         tokenReq.setValue(CloudDriveType.quark.defaultReferer, forHTTPHeaderField: "Referer")
+        tokenReq.setValue(DualTrackNetwork.shared.currentDefaultSiteUA, forHTTPHeaderField: "User-Agent")
         tokenReq.httpBody = try JSONSerialization.data(withJSONObject: ["pwd_id": pwdId, "passcode": ""])
 
         let (tokenData, _) = try await URLSession.shared.data(for: tokenReq)
@@ -211,6 +212,7 @@ final class CloudDriveService: @unchecked Sendable {
         var detailReq = URLRequest(url: detailURL, timeoutInterval: 15)
         detailReq.setValue(account.cookie, forHTTPHeaderField: "Cookie")
         detailReq.setValue(CloudDriveType.quark.defaultReferer, forHTTPHeaderField: "Referer")
+        detailReq.setValue(DualTrackNetwork.shared.currentDefaultSiteUA, forHTTPHeaderField: "User-Agent")
 
         let (detailData, _) = try await URLSession.shared.data(for: detailReq)
         let detailJson = try JSONSerialization.jsonObject(with: detailData) as? [String: Any]

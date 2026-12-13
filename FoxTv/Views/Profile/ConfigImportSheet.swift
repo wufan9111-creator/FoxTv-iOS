@@ -57,7 +57,7 @@ struct ConfigImportSheet: View {
                 }
 
                 Section("支持格式说明") {
-                    Text("• 自动使用配置轨道 UA（默认 okhttp/3.12.13）拉取\n• 自动解码饭太硬图片伪装 Base64 JSON\n• 自动解析宽松注释 JSON、hosts 域名映射、直播 m3u 与 drpy2 JS 源")
+                    Text("• 自动使用配置轨道 UA（默认 okhttp/3.12.13）拉取\n• 自动解码饭太硬图片伪装 Base64 JSON 与宽松注释 JSON\n• 自动筛选 iOS 可运行的 CMS / drpy2 JS 源并与内置纯净源合并")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

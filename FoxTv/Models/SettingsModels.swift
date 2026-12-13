@@ -5,6 +5,7 @@ enum PlayerKernelPreference: String, Codable, CaseIterable, Identifiable {
     case auto = "自动（记住上次选择）"
     case avplayer = "AVPlayer（系统省电）"
     case mpv = "MPV（4K/HDR/杜比/ASS）"
+    case vlc = "VLC（全格式/高兼容）"
 
     var id: String { rawValue }
 }
@@ -12,6 +13,7 @@ enum PlayerKernelPreference: String, Codable, CaseIterable, Identifiable {
 enum ActivePlayerKernel: String, Codable, CaseIterable, Identifiable {
     case avplayer = "AVPlayer"
     case mpv = "MPV"
+    case vlc = "VLC"
 
     var id: String { rawValue }
 }
@@ -51,7 +53,7 @@ enum SubtitleColorPreset: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// 完整对标 AGENTS.md 与 iBox 风格的播放 / 双轨 UA / 字幕设置
+/// 播放、双轨 UA 与字幕设置模型
 struct AppSettings: Codable, Equatable {
     // MARK: 双轨 UA 策略（默认严格遵守 AGENTS.md）
     static let defaultConfigUA = "okhttp/3.12.13"
@@ -61,12 +63,11 @@ struct AppSettings: Codable, Equatable {
     var configFetchUA: String = AppSettings.defaultConfigUA
     var defaultSiteUA: String = AppSettings.defaultMediaUA
 
-    // MARK: 播放设置（对标 iBox）
+    // MARK: 播放设置
     var autoSwitchRoute: Bool = true
     var autoNextEpisode: Bool = true
     var showBottomProgress: Bool = true
     var playOrderMode: PlayOrderMode = .sequential
-    var shortDramaPortrait: Bool = true
     var backgroundPlayback: Bool = true
     var enableM3U8AdFilter: Bool = true
 
@@ -85,7 +86,7 @@ struct AppSettings: Codable, Equatable {
 
     // MARK: 自动更新
     var checkUpdatesOnLaunch: Bool = true
-    var githubReleaseRepo: String = "wufan9111-creator/FoxTv-iOS"
+    var githubReleaseRepo: String = ""
 
     /// 根据偏好解析当前实际使用的播放器内核
     var resolvedKernel: ActivePlayerKernel {
@@ -93,6 +94,7 @@ struct AppSettings: Codable, Equatable {
         case .auto: return lastUsedKernel
         case .avplayer: return .avplayer
         case .mpv: return .mpv
+        case .vlc: return .vlc
         }
     }
 }

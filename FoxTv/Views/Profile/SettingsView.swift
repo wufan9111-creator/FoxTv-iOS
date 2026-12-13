@@ -21,7 +21,6 @@ struct SettingsView: View {
                         Text(mode.rawValue).tag(mode)
                     }
                 }
-                Toggle("短剧竖屏播放", isOn: $appState.settings.shortDramaPortrait)
                 Toggle("后台播放与代理保活", isOn: $appState.settings.backgroundPlayback)
                 Toggle("M3U8 智能去广告", isOn: $appState.settings.enableM3U8AdFilter)
             }

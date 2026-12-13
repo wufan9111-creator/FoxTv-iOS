@@ -11,6 +11,9 @@ packages:
   MPVKit:
     url: https://github.com/mpvkit/MPVKit.git
     from: 1.0.0
+  MobileVLCKit:
+    url: https://github.com/showbie/MobileVLCKit-SPM.git
+    from: 3.7.3
 
 settings:
   base:
@@ -42,6 +45,8 @@ targets:
     dependencies:
       - package: MPVKit
         product: MPVKit-GPL
+      - package: MobileVLCKit
+        product: MobileVLCKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.foxtv.ios

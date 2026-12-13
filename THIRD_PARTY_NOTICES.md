@@ -16,6 +16,11 @@ This project references and integrates the following open-source projects:
    - https://github.com/mpvkit/MPVKit
    - Prebuilt Apple XCFrameworks providing libmpv, FFmpeg, libass, libplacebo, libdovi, and dav1d.
 
-4. **Noto Sans SC** (SIL Open Font License 1.1)
+4. **MobileVLCKit-SPM / VLCKit** (LGPL-2.1)
+   - https://github.com/showbie/MobileVLCKit-SPM
+   - https://code.videolan.org/videolan/VLCKit
+   - Prebuilt MobileVLCKit XCFramework for iOS full-format playback.
+
+5. **Noto Sans SC** (SIL Open Font License 1.1)
    - https://github.com/google/fonts
    - Bundled open-source Chinese font used by libass / MPV for crisp Chinese and ASS subtitle rendering.

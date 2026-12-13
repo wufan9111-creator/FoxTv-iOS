@@ -60,7 +60,7 @@ struct ProfileView: View {
                             if appState.isLoadingConfig {
                                 ProgressView()
                             } else {
-                                Text(appState.config == nil ? "未加载" : "\(appState.config?.sites.count ?? 0) 站 / \(appState.config?.lives.count ?? 0) 直播")
+                                Text("\(appState.usableSites.count) 个可用站点")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -70,7 +70,13 @@ struct ProfileView: View {
                     Button {
                         Task { await appState.importConfig(from: appState.configURL) }
                     } label: {
-                        Label("热更新当前配置与 JS 源", systemImage: "arrow.triangle.2.circlepath")
+                        Label("热更新外部订阅与 JS 源", systemImage: "arrow.triangle.2.circlepath")
+                    }
+
+                    Button {
+                        appState.resetToBuiltInSources()
+                    } label: {
+                        Label("恢复内置纯净站源", systemImage: "sparkles")
                     }
                 }
 

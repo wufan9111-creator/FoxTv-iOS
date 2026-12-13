@@ -10,8 +10,7 @@ enum SiteEngine {
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchHome(site: site)
         case .cloudNative:
-            let items = await PanSearchService.shared.searchAsVideos(keyword: "4K", site: site)
-            return ([VideoCategory(id: "4K", name: "4K 原画"), VideoCategory(id: "电影", name: "热门电影"), VideoCategory(id: "剧集", name: "热门剧集")], items)
+            return await PanSearchService.shared.fetchHome(site: site)
         case .bilibili, .t4Remote, .jarUnsupported:
             return ([], [])
         }
@@ -24,7 +23,7 @@ enum SiteEngine {
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .cloudNative:
-            return await PanSearchService.shared.searchAsVideos(keyword: categoryId, site: site)
+            return await PanSearchService.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .bilibili, .t4Remote, .jarUnsupported:
             return []
         }
@@ -37,7 +36,7 @@ enum SiteEngine {
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchDetail(site: site, vodId: vodId)
         case .cloudNative:
-            return try await PanSearchService.shared.resolveShareDetail(site: site, shareURL: vodId)
+            return try await PanSearchService.shared.resolveShareDetail(site: site, vodId: vodId)
         case .bilibili, .t4Remote, .jarUnsupported:
             throw URLError(.unsupportedURL)
         }
@@ -69,28 +68,6 @@ enum SiteEngine {
                     default:
                         return []
                     }
-                }
-            }
-
-            // 如果当前配置里全都是 Jar 源，保底仍然调用原生网盘盘搜
-            if targetSites.isEmpty {
-                group.addTask {
-                    let fallbackSite = TVBoxSite(
-                        key: "foxtv_pan_search",
-                        name: "Fox网盘4K",
-                        type: 3,
-                        api: "pan_native",
-                        ext: nil,
-                        extDict: nil,
-                        searchable: true,
-                        quickSearch: true,
-                        changeable: false,
-                        playerType: 2,
-                        timeout: 15,
-                        ua: nil,
-                        headers: nil
-                    )
-                    return await PanSearchService.shared.searchAsVideos(keyword: trimmed, site: fallbackSite)
                 }
             }
 

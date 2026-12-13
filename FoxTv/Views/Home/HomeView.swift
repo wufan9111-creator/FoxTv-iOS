@@ -1,19 +1,20 @@
 import SwiftUI
 
-/// iBox 风格首页：顶部搜索框 + 选源 + 扫码导入；豆瓣分类 Tab + 轮播 Banner + 海报墙（带评分）
+/// 清爽首页：左上角 Logo 切源 + 搜索框 + 订阅导入；下方直接展示当前站点的真实分类、轮播与片单墙
 struct HomeView: View {
     @EnvironmentObject private var appState: AppState
 
-    @State private var selectedDoubanTab: DoubanTab = .recommend
-    @State private var doubanItems: [VideoItem] = []
-    @State private var siteCategories: [VideoCategory] = []
-    @State private var siteVideos: [VideoItem] = []
-    @State private var isLoading = false
+    @State private var categories: [VideoCategory] = []
+    @State private var selectedCategoryId: String? = nil // nil 表示当前站点“全部/推荐”
+    @State private var videos: [VideoItem] = []
+    @State private var currentPage: Int = 1
+    @State private var isLoading: Bool = false
+    @State private var isLoadingMore: Bool = false
+    @State private var loadError: String?
 
     @State private var showSitePicker = false
     @State private var showSearch = false
     @State private var showConfigImport = false
-    @State private var searchPresetKeyword = ""
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -24,43 +25,43 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     topHeaderBar
-                    doubanTabStrip
 
-                    if !bannerItems.isEmpty {
-                        bannerCarousel
+                    if !categories.isEmpty {
+                        categoryTabStrip
                     }
 
-                    // 当前站点内容（若当前选中的是 CMS / JS / 网盘站点）
-                    if !siteVideos.isEmpty, let site = appState.activeSite {
-                        sectionHeader(title: "\(site.name) · 最新更新", badge: site.capability.badgeText)
-                        posterGrid(items: siteVideos, openInSearchIfDouban: false)
-                    }
-
-                    // 豆瓣推荐海报墙（点击任意海报自动触发多源聚合搜索）
-                    sectionHeader(title: selectedDoubanTab.rawValue, badge: "豆瓣精选")
-                    if isLoading && doubanItems.isEmpty {
-                        ProgressView("正在加载影视推荐...")
-                            .frame(maxWidth: .infinity, minHeight: 160)
-                    } else if doubanItems.isEmpty {
+                    if isLoading && videos.isEmpty {
+                        ProgressView("正在加载「\(appState.activeSite?.name ?? "站点")」片单...")
+                            .frame(maxWidth: .infinity, minHeight: 260)
+                    } else if let loadError, videos.isEmpty {
+                        errorPromptView(message: loadError)
+                    } else if videos.isEmpty {
                         emptyPromptView
                     } else {
-                        posterGrid(items: doubanItems, openInSearchIfDouban: true)
+                        if selectedCategoryId == nil && bannerItems.count >= 2 {
+                            bannerCarousel
+                        }
+
+                        posterGrid
+
+                        if selectedCategoryId != nil {
+                            loadMoreFooter
+                        }
                     }
                 }
                 .padding(.bottom, 24)
             }
+            .refreshable {
+                await loadCurrentSiteHome()
+            }
             .background(Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea())
             .navigationBarHidden(true)
-            .task {
-                await reloadData()
-            }
-            .onChange(of: selectedDoubanTab) { _ in
-                Task { await loadDouban() }
-            }
-            .onChange(of: appState.activeSiteKey) { _ in
-                Task { await loadActiveSite() }
+            .task(id: appState.activeSite?.key) {
+                selectedCategoryId = nil
+                currentPage = 1
+                await loadCurrentSiteHome()
             }
             .sheet(isPresented: $showSitePicker) {
                 SitePickerSheet()
@@ -71,7 +72,7 @@ struct HomeView: View {
                     .environmentObject(appState)
             }
             .navigationDestination(isPresented: $showSearch) {
-                SearchView(initialKeyword: searchPresetKeyword)
+                SearchView()
                     .environmentObject(appState)
             }
         }
@@ -102,13 +103,12 @@ struct HomeView: View {
             }
 
             Button {
-                searchPresetKeyword = ""
                 showSearch = true
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
-                    Text("全网聚合搜索 / 4K 盘搜")
+                    Text("全站聚合搜索")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -133,52 +133,65 @@ struct HomeView: View {
         .padding(.top, 10)
     }
 
-    private var doubanTabStrip: some View {
+    private var categoryTabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(DoubanTab.allCases) { tab in
-                    Button {
-                        selectedDoubanTab = tab
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.subheadline.weight(selectedDoubanTab == tab ? .bold : .regular))
-                            .foregroundColor(selectedDoubanTab == tab ? .white : .secondary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(
-                                selectedDoubanTab == tab ? Color.accentColor : Color.white.opacity(0.06),
-                                in: Capsule()
-                            )
-                    }
+            HStack(spacing: 8) {
+                categoryChip(title: "推荐", id: nil)
+                ForEach(categories.prefix(20)) { cat in
+                    categoryChip(title: cat.name, id: cat.id)
                 }
             }
             .padding(.horizontal, 16)
         }
     }
 
+    private func categoryChip(title: String, id: String?) -> some View {
+        let isSelected = (selectedCategoryId == id)
+        return Button {
+            guard selectedCategoryId != id else { return }
+            selectedCategoryId = id
+            currentPage = 1
+            Task {
+                if let id {
+                    await loadCategory(id: id, page: 1, append: false)
+                } else {
+                    await loadCurrentSiteHome()
+                }
+            }
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(isSelected ? .bold : .regular))
+                .foregroundColor(isSelected ? .white : .secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(
+                    isSelected ? Color.accentColor : Color.white.opacity(0.06),
+                    in: Capsule()
+                )
+        }
+    }
+
     private var bannerItems: [VideoItem] {
-        Array(doubanItems.prefix(5))
+        Array(videos.filter { !$0.posterURL.isEmpty }.prefix(5))
     }
 
     private var bannerCarousel: some View {
         TabView {
             ForEach(bannerItems) { item in
-                Button {
-                    searchPresetKeyword = item.title
-                    showSearch = true
+                NavigationLink {
+                    VideoDetailView(item: item)
                 } label: {
                     ZStack(alignment: .bottomLeading) {
-                        AsyncImage(url: URL(string: item.posterURL)) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            default:
-                                LinearGradient(
-                                    colors: [Color.accentColor.opacity(0.35), Color.black],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            }
+                        CachedAsyncImage(
+                            urlString: item.posterURL,
+                            siteUA: appState.activeSite?.ua,
+                            siteHeaders: appState.activeSite?.headers
+                        ) {
+                            LinearGradient(
+                                colors: [Color.accentColor.opacity(0.35), Color.black],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         }
                         .frame(height: 185)
                         .clipped()
@@ -194,13 +207,17 @@ struct HomeView: View {
                                 Text(item.title)
                                     .font(.headline.bold())
                                     .foregroundColor(.white)
-                                Text("点击一键多源聚合搜索播放")
-                                    .font(.caption)
-                                    .foregroundColor(.white.opacity(0.8))
+                                    .lineLimit(1)
+                                if !item.remarks.isEmpty {
+                                    Text(item.remarks)
+                                        .font(.caption)
+                                        .foregroundColor(.white.opacity(0.8))
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer()
-                            if let rating = item.rating {
-                                Text(rating)
+                            if let res = item.resolutionTag {
+                                Text(res)
                                     .font(.caption.bold())
                                     .foregroundColor(.black)
                                     .padding(.horizontal, 8)
@@ -213,50 +230,74 @@ struct HomeView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .padding(.horizontal, 16)
                 }
+                .buttonStyle(.plain)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
         .frame(height: 195)
     }
 
-    private func sectionHeader(title: String, badge: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.headline.bold())
-                .foregroundColor(.white)
-            Spacer()
-            Text(badge)
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.accentColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.15), in: Capsule())
+    private var posterGrid: some View {
+        LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(videos) { item in
+                NavigationLink {
+                    VideoDetailView(item: item)
+                } label: {
+                    PosterCardView(
+                        item: item,
+                        siteUA: appState.activeSite?.ua,
+                        siteHeaders: appState.activeSite?.headers
+                    )
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, 16)
     }
 
-    private func posterGrid(items: [VideoItem], openInSearchIfDouban: Bool) -> some View {
-        LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(items) { item in
-                if openInSearchIfDouban || item.siteKey == "douban" {
-                    Button {
-                        searchPresetKeyword = item.title
-                        showSearch = true
-                    } label: {
-                        PosterCardView(item: item)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    NavigationLink {
-                        VideoDetailView(item: item)
-                    } label: {
-                        PosterCardView(item: item)
-                    }
-                    .buttonStyle(.plain)
+    private var loadMoreFooter: some View {
+        HStack {
+            Spacer()
+            if isLoadingMore {
+                ProgressView()
+            } else {
+                Button("加载更多") {
+                    guard let catId = selectedCategoryId else { return }
+                    currentPage += 1
+                    Task { await loadCategory(id: catId, page: currentPage, append: true) }
                 }
+                .font(.subheadline)
+                .foregroundColor(.accentColor)
+            }
+            Spacer()
+        }
+        .padding(.top, 8)
+    }
+
+    private func errorPromptView(message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 38))
+                .foregroundColor(.orange)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            HStack(spacing: 12) {
+                Button("重试") {
+                    Task { await loadCurrentSiteHome() }
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("切换站点") {
+                    showSitePicker = true
+                }
+                .buttonStyle(.bordered)
             }
         }
-        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 50)
     }
 
     private var emptyPromptView: some View {
@@ -264,61 +305,81 @@ struct HomeView: View {
             Image(systemName: "sparkles.tv")
                 .font(.system(size: 40))
                 .foregroundColor(.accentColor)
-            Text("暂无内容，点击右上角导入 TVBox 配置或下拉刷新")
+            Text("当前站点暂无片单，请点击左上角切换其他站点")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
-            Button("立即导入配置") {
-                showConfigImport = true
+            Button("选择其他站点") {
+                showSitePicker = true
             }
             .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .padding(.vertical, 50)
     }
 
-    private func reloadData() async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await loadDouban() }
-            group.addTask { await loadActiveSite() }
-        }
-    }
-
-    private func loadDouban() async {
+    private func loadCurrentSiteHome() async {
+        guard let site = appState.activeSite else { return }
         isLoading = true
-        let list = await DoubanService.fetch(tab: selectedDoubanTab)
-        self.doubanItems = list
-        isLoading = false
+        loadError = nil
+        defer { isLoading = false }
+
+        do {
+            let (cats, list) = try await SiteEngine.fetchHome(site: site)
+            self.categories = cats
+            self.videos = list
+        } catch {
+            self.loadError = "加载「\(site.name)」失败：\(error.localizedDescription)"
+            self.videos = []
+        }
     }
 
-    private func loadActiveSite() async {
-        guard let site = appState.activeSite, site.capability.isSupportedOniOS else {
-            siteCategories = []
-            siteVideos = []
-            return
+    private func loadCategory(id: String, page: Int, append: Bool) async {
+        guard let site = appState.activeSite else { return }
+        if append {
+            isLoadingMore = true
+        } else {
+            isLoading = true
+            loadError = nil
         }
-        if let (cats, vids) = try? await SiteEngine.fetchHome(site: site) {
-            self.siteCategories = cats
-            self.siteVideos = vids
+        defer {
+            isLoading = false
+            isLoadingMore = false
+        }
+
+        do {
+            let list = try await SiteEngine.fetchCategory(site: site, categoryId: id, page: page)
+            if append {
+                let existingIds = Set(self.videos.map { $0.id })
+                let newItems = list.filter { !existingIds.contains($0.id) }
+                self.videos.append(contentsOf: newItems)
+            } else {
+                self.videos = list
+            }
+        } catch {
+            if !append {
+                self.loadError = "加载分类失败：\(error.localizedDescription)"
+            }
         }
     }
 }
 
 struct PosterCardView: View {
     let item: VideoItem
+    var siteUA: String? = nil
+    var siteHeaders: [String: String]? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                AsyncImage(url: URL(string: item.posterURL)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        ZStack {
-                            Color.white.opacity(0.08)
-                            Image(systemName: "film")
-                                .foregroundColor(.secondary)
-                        }
+                CachedAsyncImage(
+                    urlString: item.posterURL,
+                    siteUA: siteUA,
+                    siteHeaders: siteHeaders
+                ) {
+                    ZStack {
+                        Color.white.opacity(0.08)
+                        Image(systemName: "film")
+                            .foregroundColor(.secondary)
                     }
                 }
                 .frame(height: 150)

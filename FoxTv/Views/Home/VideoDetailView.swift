@@ -63,11 +63,13 @@ struct VideoDetailView: View {
 
     private var headerCard: some View {
         HStack(alignment: .top, spacing: 14) {
-            AsyncImage(url: URL(string: detail?.posterURL ?? item.posterURL)) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Color.white.opacity(0.08)
-                }
+            let site = appState.config.sites.first(where: { $0.key == item.siteKey })
+            CachedAsyncImage(
+                urlString: detail?.posterURL ?? item.posterURL,
+                siteUA: site?.ua,
+                siteHeaders: site?.headers
+            ) {
+                Color.white.opacity(0.08)
             }
             .frame(width: 112, height: 158)
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -191,7 +193,7 @@ struct VideoDetailView: View {
         errorMessage = nil
         defer { isLoading = false }
 
-        let site = appState.config?.sites.first(where: { $0.key == item.siteKey }) ?? TVBoxSite(
+        let site = appState.config.sites.first(where: { $0.key == item.siteKey }) ?? TVBoxSite(
             key: item.siteKey,
             name: item.siteName,
             type: 3,
@@ -215,7 +217,7 @@ struct VideoDetailView: View {
     }
 
     private func play(detail: VideoDetail, routeIdx: Int, epIdx: Int) {
-        let site = appState.config?.sites.first(where: { $0.key == detail.siteKey })
+        let site = appState.config.sites.first(where: { $0.key == detail.siteKey })
         appState.activePlayback = PlaybackRequest(
             title: detail.title,
             siteKey: detail.siteKey,

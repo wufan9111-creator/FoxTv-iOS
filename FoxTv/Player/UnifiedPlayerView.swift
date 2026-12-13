@@ -24,11 +24,14 @@ struct UnifiedPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // 视频渲染层
+            // 视频渲染层（AVPlayer / MPV / VLC 三内核）
             Group {
-                if controller.activeKernel == .mpv {
+                switch controller.activeKernel {
+                case .mpv:
                     MPVPlayerSurfaceView(controller: controller, settings: appState.settings)
-                } else {
+                case .vlc:
+                    VLCPlayerSurfaceView(controller: controller, settings: appState.settings)
+                case .avplayer:
                     AVPlayerSurfaceView(controller: controller)
                 }
             }
@@ -72,9 +75,19 @@ struct UnifiedPlayerView: View {
                         }
                         .buttonStyle(.borderedProminent)
 
-                        Button(controller.activeKernel == .mpv ? "切至 AVPlayer" : "切至 MPV (4K)") {
-                            controller.switchKernel(to: controller.activeKernel == .mpv ? .avplayer : .mpv)
-                            controller.startCurrentEpisode()
+                        Menu("切换内核") {
+                            ForEach(ActivePlayerKernel.allCases) { kernel in
+                                Button {
+                                    controller.switchKernel(to: kernel)
+                                    controller.startCurrentEpisode()
+                                } label: {
+                                    if kernel == controller.activeKernel {
+                                        Label(kernel.rawValue, systemImage: "checkmark")
+                                    } else {
+                                        Text(kernel.rawValue)
+                                    }
+                                }
+                            }
                         }
                         .buttonStyle(.bordered)
                         .tint(.white)
@@ -163,17 +176,30 @@ struct UnifiedPlayerView: View {
 
                 Spacer()
 
-                // 双内核切换按钮
-                Button {
-                    let next: ActivePlayerKernel = controller.activeKernel == .mpv ? .avplayer : .mpv
-                    controller.switchKernel(to: next)
+                // 三内核切换菜单（AVPlayer / MPV / VLC）
+                Menu {
+                    ForEach(ActivePlayerKernel.allCases) { kernel in
+                        Button {
+                            controller.switchKernel(to: kernel)
+                        } label: {
+                            if kernel == controller.activeKernel {
+                                Label(kernel.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(kernel.rawValue)
+                            }
+                        }
+                    }
                 } label: {
-                    Text(controller.activeKernel.rawValue)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.85), in: Capsule())
+                    HStack(spacing: 4) {
+                        Text(controller.activeKernel.rawValue)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.85), in: Capsule())
                 }
 
                 // AirPlay 投屏按钮

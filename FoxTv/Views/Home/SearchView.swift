@@ -92,14 +92,9 @@ struct SearchView: View {
                         VideoDetailView(item: item)
                     } label: {
                         HStack(spacing: 12) {
-                            AsyncImage(url: URL(string: item.posterURL)) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image.resizable().scaledToFill()
-                                default:
-                                    Color.white.opacity(0.08)
-                                        .overlay(Image(systemName: "film").foregroundColor(.secondary))
-                                }
+                            CachedAsyncImage(urlString: item.posterURL) {
+                                Color.white.opacity(0.08)
+                                    .overlay(Image(systemName: "film").foregroundColor(.secondary))
                             }
                             .frame(width: 58, height: 80)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -162,7 +157,7 @@ struct SearchView: View {
         guard !q.isEmpty else { return }
         isSearching = true
         hasSearched = true
-        let sites = appState.config?.sites ?? []
+        let sites = appState.usableSites
         results = await SiteEngine.aggregateSearch(
             keyword: q,
             sites: sites,
