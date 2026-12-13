@@ -48,6 +48,7 @@ struct AVPlayerSurfaceView: UIViewControllerRepresentable {
             vc.player = player
         }
 
+        @MainActor
         func sync(controller: PlayerController, vc: AVPlayerViewController) {
             self.controller = controller
             guard let player else { return }
