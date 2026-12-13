@@ -9,6 +9,8 @@ enum SiteEngine {
             return try await CMSClient.fetchHome(site: site)
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchHome(site: site)
+        case .catPawOpen:
+            return try await CatPawOpenRuntime.shared.fetchHome(site: site)
         case .cloudNative:
             return await PanSearchService.shared.fetchHome(site: site)
         case .bilibili, .t4Remote, .jarUnsupported:
@@ -22,6 +24,8 @@ enum SiteEngine {
             return try await CMSClient.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
+        case .catPawOpen:
+            return try await CatPawOpenRuntime.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .cloudNative:
             return await PanSearchService.shared.fetchCategory(site: site, categoryId: categoryId, page: page)
         case .bilibili, .t4Remote, .jarUnsupported:
@@ -35,6 +39,8 @@ enum SiteEngine {
             return try await CMSClient.fetchDetail(site: site, vodId: vodId)
         case .drpyJS:
             return try await DrpyJSEngine.shared.fetchDetail(site: site, vodId: vodId)
+        case .catPawOpen:
+            return try await CatPawOpenRuntime.shared.fetchDetail(site: site, vodId: vodId)
         case .cloudNative:
             return try await PanSearchService.shared.resolveShareDetail(site: site, vodId: vodId)
         case .bilibili, .t4Remote, .jarUnsupported:
@@ -63,6 +69,8 @@ enum SiteEngine {
                         return (try? await CMSClient.search(site: site, keyword: trimmed)) ?? []
                     case .drpyJS:
                         return (try? await DrpyJSEngine.shared.search(site: site, keyword: trimmed)) ?? []
+                    case .catPawOpen:
+                        return (try? await CatPawOpenRuntime.shared.search(site: site, keyword: trimmed)) ?? []
                     case .cloudNative:
                         return await PanSearchService.shared.searchAsVideos(keyword: trimmed, site: site)
                     default:

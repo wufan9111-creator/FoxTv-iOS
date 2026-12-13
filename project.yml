@@ -40,6 +40,10 @@ targets:
         excludes:
           - "**/*.md"
           - "Resources/Info.plist"
+          - "Resources/NodeHost"
+      - path: FoxTv/Resources/NodeHost
+        type: folder
+        buildPhase: resources
     info:
       path: FoxTv/Resources/Info.plist
     dependencies:
@@ -47,6 +51,9 @@ targets:
         product: MPVKit-GPL
       - package: MobileVLCKit
         product: MobileVLCKit
+      - framework: Vendor/NodeMobile/NodeMobile.xcframework
+        embed: true
+        link: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.foxtv.ios

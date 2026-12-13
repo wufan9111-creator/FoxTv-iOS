@@ -1,36 +1,33 @@
-name: Build FoxTv iOS (IPA & Appetize Preview)
+name: Build FoxTv iOS Unsigned IPA
 
 on:
-  # 仅在手动点击 Run workflow 或打 v* 版本标签时才触发编译，平时推送代码不会自动编译
-  workflow_dispatch:
-    inputs:
-      build_ipa:
-        description: "编译真机未签名 IPA（用于 iPhone 侧载实测）"
-        type: boolean
-        default: true
-      build_simulator:
-        description: "编译网页模拟器包并同步到 Appetize.io（在浏览器里点小手机预览）"
-        type: boolean
-        default: true
   push:
+    branches: [ main, master ]
     tags: [ "v*" ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-ios:
-    name: Build FoxTv iOS
+  build-ios-ipa:
+    name: Build Unsigned IPA (iOS arm64)
     runs-on: macos-15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show default Xcode & available iOS SDKs
+      - name: Select Xcode 16
         run: |
+          if [ -d "/Applications/Xcode_16.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app
+          elif [ -d "/Applications/Xcode_16.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.1.app
+          elif [ -d "/Applications/Xcode_16.0.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.0.app
+          fi
           xcodebuild -version
-          xcodebuild -showsdks | grep -i iphone || true
 
       - name: Install XcodeGen
         run: |
@@ -39,10 +36,27 @@ jobs:
           fi
           xcodegen --version
 
+      - name: Download prebuilt nodejs-mobile (NodeMobile.xcframework) for CatPawOpen
+        run: |
+          mkdir -p Vendor/NodeMobile /tmp/node-mobile
+          curl -fSL --retry 3 \
+            "https://github.com/jo32/nodejs-mobile/releases/download/v26.13.0-tvbox.2/nodejs-mobile-v26.13.0-apple.zip" \
+            -o /tmp/node-mobile/nodejs-mobile.zip
+          unzip -q /tmp/node-mobile/nodejs-mobile.zip -d /tmp/node-mobile/extracted
+          FOUND=$(find /tmp/node-mobile/extracted -maxdepth 4 -type d -name "NodeMobile.xcframework" | head -n 1)
+          if [ -z "$FOUND" ]; then
+            echo "Error: NodeMobile.xcframework not found in archive"
+            find /tmp/node-mobile/extracted -maxdepth 3
+            exit 1
+          fi
+          rm -rf Vendor/NodeMobile/NodeMobile.xcframework
+          cp -R "$FOUND" Vendor/NodeMobile/NodeMobile.xcframework
+          ls -la Vendor/NodeMobile/NodeMobile.xcframework
+
       - name: Bundle open-source Chinese font (NotoSansSC) for MPV/libass
         run: |
           mkdir -p FoxTv/Resources/Fonts
-          curl -fSL \
+          curl -fSL --retry 3 \
             "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf" \
             -o FoxTv/Resources/Fonts/NotoSansSC-Regular.ttf
           ls -lh FoxTv/Resources/Fonts/NotoSansSC-Regular.ttf
@@ -51,15 +65,13 @@ jobs:
         run: |
           xcodegen generate --spec project.yml
 
-      - name: Resolve Swift Package dependencies (MPVKit)
+      - name: Resolve Swift Package dependencies (MPVKit + MobileVLCKit)
         run: |
           xcodebuild -resolvePackageDependencies \
             -project FoxTv.xcodeproj \
             -scheme FoxTv
 
-      # ================= 1. 真机未签名 IPA =================
       - name: Build unsigned iOS app (arm64)
-        if: ${{ github.event_name == 'push' || inputs.build_ipa }}
         run: |
           xcodebuild build \
             -project FoxTv.xcodeproj \
@@ -67,16 +79,23 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -derivedDataPath build/DerivedDataDevice \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM=""
 
-      - name: Package unsigned IPA
-        if: ${{ github.event_name == 'push' || inputs.build_ipa }}
+      - name: Verify embedded NodeMobile and NodeHost resources
         run: |
-          APP_PATH="build/DerivedDataDevice/Build/Products/Release-iphoneos/FoxTv.app"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/FoxTv.app"
+          test -f "$APP_PATH/Frameworks/NodeMobile.framework/NodeMobile"
+          test -f "$APP_PATH/NodeHost/main.mjs"
+          test -f "$APP_PATH/NotoSansSC-Regular.ttf"
+          echo "Verified NodeMobile.framework, NodeHost/main.mjs, and NotoSansSC-Regular.ttf inside FoxTv.app"
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/FoxTv.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "Error: FoxTv.app not found at $APP_PATH"
             exit 1
@@ -88,89 +107,12 @@ jobs:
           ls -lh FoxTv-iOS-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
-        if: ${{ github.event_name == 'push' || inputs.build_ipa }}
         uses: actions/upload-artifact@v4
         with:
           name: FoxTv-iOS-unsigned-ipa
           path: build/FoxTv-iOS-unsigned.ipa
           retention-days: 30
 
-      # ================= 2. Appetize.io 网页模拟器包 =================
-      - name: Build iOS Simulator app (for Appetize.io)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_simulator }}
-        run: |
-          xcodebuild build \
-            -project FoxTv.xcodeproj \
-            -scheme FoxTv \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath build/DerivedDataSim \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM=""
-
-      - name: Package Simulator zip (Appetize format)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_simulator }}
-        run: |
-          SIM_APP_DIR="build/DerivedDataSim/Build/Products/Release-iphonesimulator"
-          if [ ! -d "$SIM_APP_DIR/FoxTv.app" ]; then
-            echo "Error: Simulator FoxTv.app not found"
-            exit 1
-          fi
-          (cd "$SIM_APP_DIR" && zip -qry "$GITHUB_WORKSPACE/build/FoxTv-iOS-simulator.zip" FoxTv.app)
-          ls -lh build/FoxTv-iOS-simulator.zip
-
-      - name: Upload Simulator zip artifact
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_simulator }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: FoxTv-iOS-simulator-zip
-          path: build/FoxTv-iOS-simulator.zip
-          retention-days: 14
-
-      - name: Auto-deploy to Appetize.io (if APPETIZE_API_TOKEN is configured)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_simulator }}
-        env:
-          APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
-          APPETIZE_PUBLIC_KEY: ${{ secrets.APPETIZE_PUBLIC_KEY }}
-        run: |
-          if [ -z "$APPETIZE_API_TOKEN" ]; then
-            echo "未配置 APPETIZE_API_TOKEN，跳过自动上传。你仍可在 Artifacts 中下载 FoxTv-iOS-simulator.zip 手动上传。"
-            exit 0
-          fi
-
-          ENDPOINT="https://api.appetize.io/v1/apps"
-          if [ -n "$APPETIZE_PUBLIC_KEY" ]; then
-            ENDPOINT="https://api.appetize.io/v1/apps/$APPETIZE_PUBLIC_KEY"
-          fi
-
-          RESP=$(curl -sS -X POST "$ENDPOINT" \
-            -H "X-API-KEY: $APPETIZE_API_TOKEN" \
-            -F "file=@build/FoxTv-iOS-simulator.zip" \
-            -F "platform=ios" \
-            -F "note=FoxTv iOS Preview ($GITHUB_SHA)")
-
-          echo "$RESP" | jq .
-          PUBLIC_URL=$(echo "$RESP" | jq -r '.publicURL // empty')
-          PUBLIC_KEY=$(echo "$RESP" | jq -r '.publicKey // empty')
-
-          if [ -z "$PUBLIC_URL" ]; then
-            echo "Error: Appetize.io upload failed."
-            exit 1
-          fi
-
-          {
-            echo "## 📱 FoxTv 在线 iPhone 模拟器预览已更新"
-            echo ""
-            echo "- **直接打开小手机预览**：$PUBLIC_URL"
-            echo "- **App Public Key**：\`$PUBLIC_KEY\`"
-            echo ""
-            echo "> 提示：如果尚未设置 \`APPETIZE_PUBLIC_KEY\`，可以把上面的 Public Key 填进仓库 Secrets，以后每次构建都会覆盖同一个链接。"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # ================= 3. 打标签自动发布 Release =================
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

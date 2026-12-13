@@ -33,7 +33,7 @@ final class AppState: ObservableObject {
             self.settings = AppSettings()
         }
 
-        self.configURL = ud.string(forKey: configURLKey) ?? AppSettings.defaultFTYConfigURL
+        self.configURL = ud.string(forKey: configURLKey) ?? BuiltInSources.defaultCatPawURL
         self.activeSiteKey = ud.string(forKey: activeSiteKeyStorage)
 
         // 优先加载已缓存的合并配置，否则开箱即用内置实测站源
@@ -94,7 +94,12 @@ final class AppState: ObservableObject {
         defer { isLoadingConfig = false }
 
         do {
-            let external = try await TVBoxConfigParser.fetchAndParse(urlString: trimmed)
+            let external: TVBoxConfig
+            if CatPawOpenRuntime.isCatPawURL(trimmed) {
+                external = try await CatPawOpenRuntime.shared.fetchSubscription(from: trimmed)
+            } else {
+                external = try await TVBoxConfigParser.fetchAndParse(urlString: trimmed)
+            }
             let merged = BuiltInSources.mergeWithExternal(external)
             self.configURL = trimmed
             self.config = merged

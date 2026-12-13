@@ -83,6 +83,18 @@ struct ProfileView: View {
                 // 核心功能入口
                 Section("核心功能") {
                     NavigationLink {
+                        LiveChannelsView()
+                    } label: {
+                        HStack {
+                            Label("电视直播（含饭太硬 5 路直播源）", systemImage: "tv")
+                            Spacer()
+                            Text("\(appState.config.lives.count) 路")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    NavigationLink {
                         CloudDriveView()
                     } label: {
                         HStack {

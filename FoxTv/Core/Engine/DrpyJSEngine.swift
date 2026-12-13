@@ -95,7 +95,7 @@ actor DrpyJSEngine {
 
         ctx.setObject(reqBlock, forKeyedSubscript: "req" as NSString)
 
-        // 注入基础 console / local / joinUrl 垫片
+        // 注入基础 console / local / base64 / urljoin / fetch 垫片，完善 drpy2 虎牙/斗鱼/启蒙运行环境
         let shim = """
         var console = { log: function(){}, warn: function(){}, error: function(){} };
         var local = {
@@ -104,8 +104,35 @@ actor DrpyJSEngine {
             set: function(k, key, v) { this._store[k + ':' + key] = String(v); },
             delete: function(k, key) { delete this._store[k + ':' + key]; }
         };
+        function joinUrl(base, rel) {
+            if (!rel) return base || '';
+            if (/^https?:\\/\\//i.test(rel)) return rel;
+            if (rel.indexOf('//') === 0) return 'https:' + rel;
+            if (!base) return rel;
+            var m = base.match(/^(https?:\\/\\/[^\\/]+)/i);
+            var origin = m ? m[1] : base;
+            if (rel.charAt(0) === '/') return origin + rel;
+            return base.replace(/\\/[^\\/]*$/, '/') + rel;
+        }
+        var urljoin = joinUrl;
+        function fetch(url, opt) {
+            var r = req(url, opt || {});
+            return r && r.content ? r.content : '';
+        }
+        function request(url, opt) { return fetch(url, opt); }
         """
         ctx.evaluateScript(shim)
+
+        // 注入 Base64 编解码原生桥接
+        let b64Encode: @convention(block) (String) -> String = { input in
+            Data(input.utf8).base64EncodedString()
+        }
+        let b64Decode: @convention(block) (String) -> String = { input in
+            guard let d = Data(base64Encoded: input, options: .ignoreUnknownCharacters) else { return "" }
+            return String(decoding: d, as: UTF8.self)
+        }
+        ctx.setObject(b64Encode, forKeyedSubscript: "base64Encode" as NSString)
+        ctx.setObject(b64Decode, forKeyedSubscript: "base64Decode" as NSString)
 
         // 加载主 JS 运行时（如 drpy2.min.js）与规则脚本（ext）
         if site.api.hasPrefix("http") {

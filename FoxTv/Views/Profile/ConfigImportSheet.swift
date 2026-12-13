@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// TVBox 配置订阅导入弹窗（一键支持饭太硬图片伪装配置与自定义配置地址）
+/// 配置订阅导入与预设切换弹窗（内置唐三 3 个 iOS 专用 CatPawOpen 接口与饭太硬主配置）
 struct ConfigImportSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -10,20 +10,43 @@ struct ConfigImportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("输入 TVBox 配置订阅地址") {
-                    TextField("http://www.饭太硬.cc/tv", text: $inputURL)
+                Section("内置推荐订阅（一键切换）") {
+                    ForEach(BuiltInSources.presetSubscriptions) { preset in
+                        Button {
+                            inputURL = preset.url
+                            Task {
+                                await appState.importConfig(from: preset.url)
+                                if appState.configError == nil {
+                                    dismiss()
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(preset.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(.primary)
+                                    Text(preset.subtitle)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                if appState.configURL == preset.url {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(.accentColor)
+                                }
+                            }
+                        }
+                        .disabled(appState.isLoadingConfig)
+                    }
+                }
+
+                Section("自定义订阅地址（TVBox / CatPawOpen 猫源）") {
+                    TextField("输入 JSON 或 index.js.md5 地址", text: $inputURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
 
-                    Button {
-                        inputURL = AppSettings.defaultFTYConfigURL
-                    } label: {
-                        Label("一键填入饭太硬主配置", systemImage: "sparkles")
-                    }
-                }
-
-                Section {
                     Button {
                         Task {
                             await appState.importConfig(from: inputURL)
@@ -37,7 +60,7 @@ struct ConfigImportSheet: View {
                             if appState.isLoadingConfig {
                                 ProgressView()
                                     .padding(.trailing, 6)
-                                Text("正在拉取并解码配置...")
+                                Text("正在拉取并初始化订阅...")
                             } else {
                                 Text("确定导入")
                                     .bold()
@@ -56,13 +79,20 @@ struct ConfigImportSheet: View {
                     }
                 }
 
-                Section("支持格式说明") {
-                    Text("• 自动使用配置轨道 UA（默认 okhttp/3.12.13）拉取\n• 自动解码饭太硬图片伪装 Base64 JSON 与宽松注释 JSON\n• 自动筛选 iOS 可运行的 CMS / drpy2 JS 源并与内置纯净源合并")
+                Section("运行时状态") {
+                    HStack {
+                        Text("CatPawOpen (NodeMobile) 引擎")
+                        Spacer()
+                        Text(CatPawOpenRuntime.isAvailable ? "已就绪" : "需云端打包嵌入")
+                            .font(.caption)
+                            .foregroundColor(CatPawOpenRuntime.isAvailable ? .green : .orange)
+                    }
+                    Text("• 自动支持 CatPawOpen index.js.md5（HTTP Basic Auth + 302 跳转 + MD5 缓存）\n• 自动支持饭太硬图片伪装 Base64 JSON、hosts 域名映射与 5 路直播源")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
             }
-            .navigationTitle("导入配置订阅")
+            .navigationTitle("订阅配置与猫源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

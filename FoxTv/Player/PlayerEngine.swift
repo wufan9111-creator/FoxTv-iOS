@@ -112,6 +112,24 @@ final class PlayerController: ObservableObject {
         var targetURLString = episode.url
         var headers: [String: String] = request.customHeaders ?? [:]
 
+        // 0. 如果是 CatPawOpen 猫源或 drpy2 JS 源，且播放地址非直链，先调用对应引擎的 play 接口解析真实流地址
+        if let site = appState?.config.sites.first(where: { $0.key == request.siteKey }),
+           let route = currentRoute {
+            if site.capability == .catPawOpen {
+                statusBanner = "正在通过猫源解析播放地址..."
+                if let resolved = try? await CatPawOpenRuntime.shared.resolvePlayURL(site: site, flag: route.name, id: episode.url) {
+                    targetURLString = resolved.url
+                    for (k, v) in resolved.headers { headers[k] = v }
+                }
+                statusBanner = nil
+            } else if site.capability == .drpyJS && !episode.url.hasPrefix("http") {
+                if let resolved = await DrpyJSEngine.shared.resolvePlayURL(site: site, flag: route.name, id: episode.url) {
+                    targetURLString = resolved.url
+                    for (k, v) in resolved.headers { headers[k] = v }
+                }
+            }
+        }
+
         // 1. 如果是夸克/阿里/UC 分享链接，通过网盘模块转存并解析 4K 直链
         if CloudDriveService.shared.isCloudShareURL(targetURLString) {
             statusBanner = "正在解析网盘 4K 原画直链..."

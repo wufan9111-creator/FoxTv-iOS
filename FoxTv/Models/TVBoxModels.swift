@@ -34,6 +34,7 @@ struct TVBoxConfig: Codable, Equatable {
 enum SiteCapability: String, Codable, Hashable {
     case cms          // type 0/1 苹果 CMS 采集源
     case drpyJS       // type 3 drpy2 JS 源
+    case catPawOpen   // CatPawOpen (猫源) Node 运行时站点
     case cloudNative  // 原生网盘/盘搜模块覆盖（玩偶/聚剧/盘搜/易搜/盘她/盘他/抠抠/优汐/我的云盘）
     case bilibili     // B站合集 JSON 类
     case t4Remote     // T4 远程接口
@@ -43,6 +44,7 @@ enum SiteCapability: String, Codable, Hashable {
         switch self {
         case .cms: return "CMS"
         case .drpyJS: return "JS"
+        case .catPawOpen: return "猫源"
         case .cloudNative: return "网盘"
         case .bilibili: return "合集"
         case .t4Remote: return "T4"
@@ -70,9 +72,45 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
     let timeout: Int?
     let ua: String?
     let headers: [String: String]?
+    let catPawOpenPath: String?
+
+    init(
+        key: String,
+        name: String,
+        type: Int,
+        api: String,
+        ext: String? = nil,
+        extDict: [String: String]? = nil,
+        searchable: Bool = true,
+        quickSearch: Bool = false,
+        changeable: Bool = true,
+        playerType: Int? = nil,
+        timeout: Int? = nil,
+        ua: String? = nil,
+        headers: [String: String]? = nil,
+        catPawOpenPath: String? = nil
+    ) {
+        self.key = key
+        self.name = name
+        self.type = type
+        self.api = api
+        self.ext = ext
+        self.extDict = extDict
+        self.searchable = searchable
+        self.quickSearch = quickSearch
+        self.changeable = changeable
+        self.playerType = playerType
+        self.timeout = timeout
+        self.ua = ua
+        self.headers = headers
+        self.catPawOpenPath = catPawOpenPath
+    }
 
     /// 自动推断该站点在 iOS 端的执行引擎类型
     var capability: SiteCapability {
+        if let path = catPawOpenPath, !path.isEmpty {
+            return .catPawOpen
+        }
         if type == 0 || type == 1 {
             return .cms
         }
@@ -80,6 +118,9 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         let lowerKey = key.lowercased()
         let lowerName = name.lowercased()
 
+        if lowerApi.hasPrefix("/spider/") {
+            return .catPawOpen
+        }
         if lowerApi.contains("drpy") || lowerApi.hasSuffix(".js") || (ext?.lowercased().hasSuffix(".js") == true) {
             return .drpyJS
         }

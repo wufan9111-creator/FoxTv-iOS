@@ -21,6 +21,10 @@ This project references and integrates the following open-source projects:
    - https://code.videolan.org/videolan/VLCKit
    - Prebuilt MobileVLCKit XCFramework for iOS full-format playback.
 
-5. **Noto Sans SC** (SIL Open Font License 1.1)
+5. **nodejs-mobile (jo32/nodejs-mobile)** (MIT)
+   - https://github.com/jo32/nodejs-mobile
+   - Embedded Node.js iOS XCFramework powering CatPawOpen bundles on iOS.
+
+6. **Noto Sans SC** (SIL Open Font License 1.1)
    - https://github.com/google/fonts
    - Bundled open-source Chinese font used by libass / MPV for crisp Chinese and ASS subtitle rendering.

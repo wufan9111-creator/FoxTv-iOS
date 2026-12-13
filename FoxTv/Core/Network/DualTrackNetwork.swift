@@ -125,6 +125,15 @@ final class DualTrackNetwork: @unchecked Sendable {
 
         var request = URLRequest(url: targetURL, timeoutInterval: timeout ?? defaultTimeout)
 
+        // 0. 自动解析 URL 中的 HTTP Basic Auth（如 http://wexfnw:wexfnw@host/...）
+        if let user = targetURL.user {
+            let password = targetURL.password ?? ""
+            let credentials = "\(user):\(password)"
+            if let encoded = credentials.data(using: .utf8)?.base64EncodedString() {
+                request.setValue("Basic \(encoded)", forHTTPHeaderField: "Authorization")
+            }
+        }
+
         // 1. 注入双轨默认 UA
         let resolvedUA: String
         switch track {
