@@ -53,6 +53,7 @@ struct VLCPlayerSurfaceView: UIViewRepresentable {
             #endif
         }
 
+        @MainActor
         func sync(controller: PlayerController, settings: AppSettings) {
             self.controller = controller
             #if canImport(MobileVLCKit)
