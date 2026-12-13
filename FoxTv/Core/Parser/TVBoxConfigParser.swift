@@ -42,6 +42,15 @@ enum TVBoxConfigParser {
             return try parseLooseJSON(decoded)
         }
 
+        // 严禁在 Base64 解码失败时把 JPEG / PNG / GIF 图片二进制直接扔给 JSONSerialization
+        let head = [UInt8](data.prefix(4))
+        let isJPEG = head.count >= 2 && head[0] == 0xFF && head[1] == 0xD8
+        let isPNG  = head.count >= 4 && head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47
+        let isGIF  = head.count >= 3 && head[0] == 0x47 && head[1] == 0x49 && head[2] == 0x46
+        if isJPEG || isPNG || isGIF {
+            throw TVBoxConfigError.jsonParseFailed("检测到图片伪装配置但未成功解码内置 Base64 数据，请重试或检查网络")
+        }
+
         // 2. 转 UTF-8 文本尝试常规 / 宽松解析
         let rawText = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)

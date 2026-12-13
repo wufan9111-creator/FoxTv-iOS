@@ -1,7 +1,8 @@
 import SwiftUI
 import AVKit
+import UIKit
 
-/// 统一全屏播放器界面：支持 AVPlayer / MPV 实时无缝切换、AirPlay 投屏、选集、换线、倍速、字幕样式
+/// 统一全屏播放器界面：AVPlayer / MPV / VLC 三内核切换、画质切换、横竖屏切换、锁屏防误触、AirPlay、选集/换线、字幕与配置中心快捷入口
 struct UnifiedPlayerView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -9,8 +10,11 @@ struct UnifiedPlayerView: View {
     @StateObject private var controller: PlayerController
 
     @State private var showControls = true
+    @State private var isScreenLocked = false
+    @State private var isLandscape = false
     @State private var showEpisodesSheet = false
     @State private var showSubtitleSheet = false
+    @State private var configCenterTarget: IdentifiableURL?
     @State private var isDraggingSlider = false
     @State private var dragSliderValue: Double = 0
 
@@ -42,7 +46,7 @@ struct UnifiedPlayerView: View {
                 }
             }
 
-            // 顶部状态提示横幅（去广告/网盘代理/自动换线）
+            // 顶部状态提示横幅
             if let banner = controller.statusBanner {
                 VStack {
                     Text(banner)
@@ -58,7 +62,7 @@ struct UnifiedPlayerView: View {
                 .allowsHitTesting(false)
             }
 
-            // 加载中 / 错误状态
+            // 错误状态 / 缓冲中
             if let error = controller.errorMessage {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -68,18 +72,26 @@ struct UnifiedPlayerView: View {
                         .font(.subheadline)
                         .foregroundColor(.white)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                    HStack(spacing: 12) {
+                        .padding(.horizontal, 28)
+
+                    HStack(spacing: 10) {
                         Button("重试") {
                             controller.startCurrentEpisode()
                         }
                         .buttonStyle(.borderedProminent)
 
+                        if error.contains("配置中心") || error.localizedCaseInsensitiveContains("cookie") {
+                            Button("打开配置中心登录") {
+                                Task { await openConfigCenter(hint: error) }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.orange)
+                        }
+
                         Menu("切换内核") {
                             ForEach(ActivePlayerKernel.allCases) { kernel in
                                 Button {
                                     controller.switchKernel(to: kernel)
-                                    controller.startCurrentEpisode()
                                 } label: {
                                     if kernel == controller.activeKernel {
                                         Label(kernel.rawValue, systemImage: "checkmark")
@@ -94,7 +106,7 @@ struct UnifiedPlayerView: View {
                     }
                 }
                 .padding(24)
-                .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
+                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 16))
             } else if controller.isBuffering {
                 ProgressView("缓冲中...")
                     .progressViewStyle(.circular)
@@ -104,8 +116,8 @@ struct UnifiedPlayerView: View {
                     .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
             }
 
-            // 底部精简进度条（隐藏控制栏时显示，对标 iBox“底部进度”开关）
-            if !showControls && appState.settings.showBottomProgress && controller.duration > 0 && !controller.request.isLive {
+            // 底部精简进度条（隐藏控制栏时显示）
+            if (!showControls || isScreenLocked) && appState.settings.showBottomProgress && controller.duration > 0 && !controller.request.isLive {
                 VStack {
                     Spacer()
                     GeometryReader { geo in
@@ -121,8 +133,28 @@ struct UnifiedPlayerView: View {
                 .ignoresSafeArea(edges: .bottom)
             }
 
-            // 交互控制栏
-            if showControls {
+            // 锁屏防误触模式：仅显示左侧解锁图标
+            if isScreenLocked {
+                if showControls {
+                    HStack {
+                        Button {
+                            withAnimation {
+                                isScreenLocked = false
+                                showControls = true
+                            }
+                        } label: {
+                            Image(systemName: "lock.fill")
+                                .font(.title3)
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.6), in: Circle())
+                        }
+                        .padding(.leading, 20)
+                        Spacer()
+                    }
+                    .transition(.opacity)
+                }
+            } else if showControls {
                 controlsOverlay
                     .transition(.opacity)
             }
@@ -135,6 +167,9 @@ struct UnifiedPlayerView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             controller.saveProgress()
+            if isLandscape {
+                requestOrientation(landscape: false)
+            }
         }
         .sheet(isPresented: $showEpisodesSheet) {
             episodesSheet
@@ -144,12 +179,15 @@ struct UnifiedPlayerView: View {
             subtitleQuickSheet
                 .presentationDetents([.fraction(0.42)])
         }
+        .sheet(item: $configCenterTarget) { target in
+            InAppWebViewSheet(url: target.url, title: "猫源配置中心")
+        }
     }
 
     private var controlsOverlay: some View {
         VStack(spacing: 0) {
             // 顶部栏
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     controller.saveProgress()
                     dismiss()
@@ -175,6 +213,32 @@ struct UnifiedPlayerView: View {
                 }
 
                 Spacer()
+
+                // 锁屏防误触按钮
+                Button {
+                    withAnimation {
+                        isScreenLocked = true
+                        showControls = false
+                    }
+                } label: {
+                    Image(systemName: "lock.open")
+                        .font(.subheadline)
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.4), in: Circle())
+                }
+
+                // 手动横竖屏切换按钮
+                Button {
+                    isLandscape.toggle()
+                    requestOrientation(landscape: isLandscape)
+                } label: {
+                    Image(systemName: isLandscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
+                        .font(.subheadline)
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.4), in: Circle())
+                }
 
                 // 三内核切换菜单（AVPlayer / MPV / VLC）
                 Menu {
@@ -204,7 +268,7 @@ struct UnifiedPlayerView: View {
 
                 // AirPlay 投屏按钮
                 AirPlayPickerButton()
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
@@ -244,7 +308,7 @@ struct UnifiedPlayerView: View {
                     }
                 }
 
-                HStack(spacing: 18) {
+                HStack(spacing: 14) {
                     Button {
                         controller.isPlaying.toggle()
                     } label: {
@@ -272,6 +336,30 @@ struct UnifiedPlayerView: View {
                     }
 
                     Spacer()
+
+                    // 画质切换菜单（支持猫源多清晰度实时切换并续播）
+                    if controller.qualityOptions.count > 1 {
+                        Menu {
+                            ForEach(Array(controller.qualityOptions.enumerated()), id: \.offset) { idx, option in
+                                Button {
+                                    controller.switchQuality(to: idx)
+                                } label: {
+                                    if idx == controller.selectedQualityIndex {
+                                        Label(option.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.label)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(controller.currentQualityLabel)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.orange.opacity(0.85), in: Capsule())
+                        }
+                    }
 
                     // 倍速切换
                     if !controller.request.isLive {
@@ -305,7 +393,7 @@ struct UnifiedPlayerView: View {
                         Button {
                             showEpisodesSheet = true
                         } label: {
-                            Label("选集/换线", systemImage: "list.bullet")
+                            Label("选集", systemImage: "list.bullet")
                                 .font(.caption.weight(.medium))
                                 .foregroundColor(.white)
                         }
@@ -318,6 +406,20 @@ struct UnifiedPlayerView: View {
             .background(
                 LinearGradient(colors: [.clear, Color.black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
             )
+        }
+    }
+
+    private func requestOrientation(landscape: Bool) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        let orientations: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations)) { _ in }
+    }
+
+    private func openConfigCenter(hint: String) async {
+        let configSite = appState.config.sites.first(where: { $0.isConfigCenterSite })
+            ?? appState.config.sites.first(where: { $0.capability == .catPawOpen })
+        if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: configSite, hintText: hint) {
+            configCenterTarget = IdentifiableURL(url: url)
         }
     }
 

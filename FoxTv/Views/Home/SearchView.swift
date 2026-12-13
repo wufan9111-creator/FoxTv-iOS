@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// 多源并发聚合搜索视图（支持合并去重、按清晰度优先 / 响应速度优先排序）
+/// 流式多源并发聚合搜索视图：哪个站点先搜到立刻实时展示，每站 8 秒独立超时，支持按清晰度/速度排序
 struct SearchView: View {
     @EnvironmentObject private var appState: AppState
     let initialKeyword: String
 
     @State private var keyword: String = ""
     @State private var results: [VideoItem] = []
+    @State private var seenKeys = Set<String>()
     @State private var isSearching = false
     @State private var sortByQualityFirst = true
     @State private var hasSearched = false
+    @State private var searchTask: Task<Void, Never>?
 
     init(initialKeyword: String = "") {
         self.initialKeyword = initialKeyword
@@ -24,7 +26,7 @@ struct SearchView: View {
                     TextField("输入片名 / 演员 / 4K 盘搜关键词", text: $keyword)
                         .submitLabel(.search)
                         .onSubmit {
-                            Task { await runSearch() }
+                            startStreamSearch()
                         }
                     if !keyword.isEmpty {
                         Button {
@@ -40,7 +42,7 @@ struct SearchView: View {
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
 
                 Button("搜索") {
-                    Task { await runSearch() }
+                    startStreamSearch()
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -48,9 +50,15 @@ struct SearchView: View {
             .padding(.vertical, 10)
 
             HStack {
-                Text("共 \(results.count) 条聚合结果")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    if isSearching {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    Text(isSearching ? "正在实时聚搜（已找到 \(results.count) 条）" : "共 \(results.count) 条聚合结果")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 Spacer()
                 Picker("排序", selection: $sortByQualityFirst) {
                     Text("清晰度优先").tag(true)
@@ -59,19 +67,17 @@ struct SearchView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 190)
                 .onChange(of: sortByQualityFirst) { _ in
-                    if hasSearched {
-                        Task { await runSearch() }
-                    }
+                    results = SiteEngine.sortResults(results, sortByQualityFirst: sortByQualityFirst)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
 
-            if isSearching {
+            if isSearching && results.isEmpty {
                 Spacer()
-                ProgressView("正在并发搜索所有可用站点与 4K 网盘...")
+                ProgressView("正在并发搜索所有可用站点（单站 8 秒超时）...")
                 Spacer()
-            } else if results.isEmpty && hasSearched {
+            } else if results.isEmpty && hasSearched && !isSearching {
                 Spacer()
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
@@ -79,7 +85,7 @@ struct SearchView: View {
                         .foregroundColor(.secondary)
                     Text("未找到相关影视资源")
                         .foregroundColor(.secondary)
-                    Text("建议导入含 CMS / JS 源的订阅配置，或在「我的 → 网盘 4K」登录后使用盘搜")
+                    Text("可尝试缩短片名关键词，或切换至主用源二（猫源）后重试")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -147,22 +153,48 @@ struct SearchView: View {
         .task {
             if !initialKeyword.isEmpty && keyword.isEmpty {
                 keyword = initialKeyword
-                await runSearch()
+                startStreamSearch()
             }
+        }
+        .onDisappear {
+            searchTask?.cancel()
         }
     }
 
-    private func runSearch() async {
+    private func startStreamSearch() {
+        searchTask?.cancel()
         let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+
+        results = []
+        seenKeys.removeAll()
         isSearching = true
         hasSearched = true
+
         let sites = appState.usableSites
-        results = await SiteEngine.aggregateSearch(
-            keyword: q,
-            sites: sites,
-            sortByQualityFirst: sortByQualityFirst
-        )
-        isSearching = false
+        searchTask = Task {
+            let stream = SiteEngine.aggregateSearchStream(
+                keyword: q,
+                sites: sites,
+                perSiteTimeoutSeconds: 8.0
+            )
+            for await batch in stream {
+                if Task.isCancelled { break }
+                var added = false
+                for item in batch {
+                    let dedupeKey = "\(item.siteKey)::\(item.title.lowercased())"
+                    if seenKeys.insert(dedupeKey).inserted {
+                        results.append(item)
+                        added = true
+                    }
+                }
+                if added {
+                    results = SiteEngine.sortResults(results, sortByQualityFirst: sortByQualityFirst)
+                }
+            }
+            if !Task.isCancelled {
+                isSearching = false
+            }
+        }
     }
 }

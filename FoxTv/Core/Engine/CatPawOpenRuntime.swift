@@ -2,6 +2,13 @@ import Foundation
 import CryptoKit
 import Darwin
 
+/// 清晰度档位选项（用于猫源多画质优选与播放页实时切换）
+struct QualityStreamOption: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let url: String
+}
+
 enum CatPawError: LocalizedError {
     case runtimeUnavailable
     case md5Mismatch(expected: String, actual: String)
@@ -202,22 +209,36 @@ actor CatPawOpenRuntime {
         )
     }
 
-    func resolvePlayURL(site: TVBoxSite, flag: String, id: String) async throws -> (url: String, headers: [String: String]) {
+    func resolvePlayURL(site: TVBoxSite, flag: String, id: String) async throws -> (options: [QualityStreamOption], headers: [String: String]) {
         let json = try await invokeSpider(site: site, params: [
             "ac": "play",
             "flag": flag,
             "id": id
         ])
-        var urlStr = ""
-        if let u = json["url"] as? String {
-            urlStr = u
-        } else if let arr = json["url"] as? [String], arr.count >= 2 {
-            // 部分猫源返回 ["4K", "https://...", "1080P", "https://..."]
-            urlStr = arr[1]
+
+        var rawOptions: [QualityStreamOption] = []
+        if let arr = json["url"] as? [Any], arr.count >= 2 {
+            // 猫源多清晰度数组格式：["原画", url1, "4K", url2, "1080P", url3]
+            var i = 0
+            while i + 1 < arr.count {
+                let label = str(arr[i]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let link = str(arr[i + 1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !link.isEmpty {
+                    rawOptions.append(QualityStreamOption(label: label.isEmpty ? "线路\(i/2 + 1)" : label, url: link))
+                }
+                i += 2
+            }
+        } else if let u = json["url"] as? String, !u.isEmpty {
+            rawOptions.append(QualityStreamOption(label: "默认", url: u))
         }
-        guard !urlStr.isEmpty else {
-            throw CatPawError.nodeFailed("猫源未返回有效播放地址")
+
+        guard !rawOptions.isEmpty else {
+            let hint = str(json["msg"]).isEmpty ? str(json["message"]) : str(json["msg"])
+            throw CatPawError.nodeFailed(hint.isEmpty ? "猫源未返回有效播放地址（可能需要先在配置中心登录网盘）" : hint)
         }
+
+        // 按「原画 > 4K/2160P > 蓝光/1080P > 720P > 其他」自动优选最高画质
+        let sorted = rawOptions.sorted { Self.qualityPriority($0.label) > Self.qualityPriority($1.label) }
 
         var headers: [String: String] = [:]
         if let h = json["header"] as? [String: Any] {
@@ -227,7 +248,24 @@ actor CatPawOpenRuntime {
                   let hObj = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
             for (k, v) in hObj { headers[k] = "\(v)" }
         }
-        return (urlStr, headers)
+        return (sorted, headers)
+    }
+
+    private static func qualityPriority(_ label: String) -> Int {
+        let up = label.uppercased()
+        if up.contains("原画") || up.contains("REMUX") || up.contains("ORIGIN") { return 100 }
+        if up.contains("4K") || up.contains("2160") || up.contains("HDR") || up.contains("杜比") { return 90 }
+        if up.contains("蓝光") || up.contains("1080") || up.contains("超清") { return 70 }
+        if up.contains("720") || up.contains("高清") { return 50 }
+        if up.contains("流畅") || up.contains("标清") { return 20 }
+        return 40
+    }
+
+    /// 清除所有猫源本地持久化配置（Profiles 目录）
+    func clearAllLocalProfiles() {
+        let profilesDir = Self.storageRoot.appendingPathComponent("Profiles", isDirectory: true)
+        try? FileManager.default.removeItem(at: profilesDir)
+        lastKnownConfigCenterURL = nil
     }
 
     // MARK: - CatPawOpen 本地配置中心地址解析

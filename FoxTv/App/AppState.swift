@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import WebKit
 
 @MainActor
 final class AppState: ObservableObject {
@@ -70,7 +71,8 @@ final class AppState: ObservableObject {
         if let key = activeSiteKey, let found = list.first(where: { $0.key == key }) {
             return found
         }
-        return list.first
+        // 默认优先选中「豆瓣|首页」
+        return list.first(where: { $0.isDoubanSite }) ?? list.first
     }
 
     func saveSettings() {
@@ -110,10 +112,12 @@ final class AppState: ObservableObject {
             DualTrackNetwork.shared.updateHosts(merged.hosts)
             await DrpyJSEngine.shared.clearCache()
 
-            if activeSiteKey == nil || !(merged.sites.contains { $0.key == activeSiteKey }) {
-                if let first = merged.sites.first {
-                    selectSite(first)
-                }
+            // 切换订阅后：若存在「豆瓣|首页」优先默认选中，否则自动切换到新订阅下的首个可用站点
+            let newUsable = merged.sites.filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
+            if let douban = newUsable.first(where: { $0.isDoubanSite }) {
+                selectSite(douban)
+            } else if let first = newUsable.first {
+                selectSite(first)
             }
         } catch {
             self.configError = error.localizedDescription
@@ -130,6 +134,35 @@ final class AppState: ObservableObject {
 
     func refreshCloudAccounts() {
         cloudAccounts = CloudDriveService.shared.allAccounts()
+    }
+
+    /// 一键清除所有网盘账号与登录状态（Keychain + WKWebView Cookie/存储 + 猫源本地持久化配置）
+    func clearAllCloudAccountsAndWebData() async {
+        for drive in CloudDriveType.allCases {
+            CloudDriveService.shared.removeAccount(for: drive)
+        }
+        refreshCloudAccounts()
+
+        // 清除 WKWebView 所有 Cookie 与本地存储
+        let dataStore = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await dataStore.dataRecords(ofTypes: types)
+        await dataStore.removeData(ofTypes: types, for: records)
+
+        // 清除 CatPawOpen 本地 Profiles 持久化配置
+        await CatPawOpenRuntime.shared.clearAllLocalProfiles()
+    }
+
+    func removeWatchHistory(at offsets: IndexSet) {
+        watchHistory.remove(atOffsets: offsets)
+        if let data = try? JSONEncoder().encode(watchHistory) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+    }
+
+    func clearWatchHistory() {
+        watchHistory.removeAll()
+        UserDefaults.standard.removeObject(forKey: historyKey)
     }
 
     func recordWatchHistory(_ item: WatchHistoryItem) {

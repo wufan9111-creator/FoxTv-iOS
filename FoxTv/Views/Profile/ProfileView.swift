@@ -115,18 +115,119 @@ struct ProfileView: View {
 
 struct WatchHistoryListView: View {
     @EnvironmentObject private var appState: AppState
+    @State private var showClearAlert = false
 
     var body: some View {
-        List(appState.watchHistory) { item in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                Text("\(item.siteName) · \(item.episodeName) · 已看 \(Int(item.positionSeconds / 60)) 分钟")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+        Group {
+            if appState.watchHistory.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 38))
+                        .foregroundColor(.secondary)
+                    Text("暂无观看历史")
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(appState.watchHistory) { item in
+                        HStack(spacing: 12) {
+                            NavigationLink {
+                                VideoDetailView(item: VideoItem(
+                                    id: item.vodId,
+                                    siteKey: item.siteKey,
+                                    siteName: item.siteName,
+                                    title: item.title,
+                                    posterURL: item.posterURL,
+                                    remarks: item.episodeName
+                                ))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    CachedAsyncImage(urlString: item.posterURL) {
+                                        Color.white.opacity(0.08)
+                                            .overlay(Image(systemName: "film").foregroundColor(.secondary))
+                                    }
+                                    .frame(width: 50, height: 68)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        Text("\(item.siteName) · \(item.episodeName)")
+                                            .font(.caption)
+                                            .foregroundColor(.accentColor)
+                                            .lineLimit(1)
+                                        Text("已看 \(formatProgress(item.positionSeconds, duration: item.durationSeconds))")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+
+                            Button {
+                                resumePlayback(item: item)
+                            } label: {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.title2)
+                                    .foregroundColor(.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onDelete { offsets in
+                        appState.removeWatchHistory(at: offsets)
+                    }
+                }
+                .listStyle(.plain)
             }
         }
         .navigationTitle("观看历史")
+        .toolbar {
+            if !appState.watchHistory.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清空") {
+                        showClearAlert = true
+                    }
+                    .foregroundColor(.red)
+                }
+            }
+        }
+        .alert("确认清空所有观看历史？", isPresented: $showClearAlert) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) {
+                appState.clearWatchHistory()
+            }
+        }
+    }
+
+    private func resumePlayback(item: WatchHistoryItem) {
+        let ep = VideoEpisode(name: item.episodeName, url: item.episodeURL)
+        let route = VideoPlayRoute(name: item.routeName.isEmpty ? "续播" : item.routeName, episodes: [ep])
+        let site = appState.config.sites.first(where: { $0.key == item.siteKey })
+        appState.activePlayback = PlaybackRequest(
+            title: item.title,
+            siteKey: item.siteKey,
+            siteName: item.siteName,
+            vodId: item.vodId,
+            posterURL: item.posterURL,
+            routes: [route],
+            initialRouteIndex: 0,
+            initialEpisodeIndex: 0,
+            customUA: site?.ua,
+            customHeaders: site?.headers
+        )
+    }
+
+    private func formatProgress(_ pos: Double, duration: Double) -> String {
+        let m = Int(pos) / 60
+        let s = Int(pos) % 60
+        if duration > 0 {
+            let dm = Int(duration) / 60
+            return String(format: "%d:%02d / %d 分钟", m, s, max(1, dm))
+        }
+        return String(format: "%d:%02d", m, s)
     }
 }
 

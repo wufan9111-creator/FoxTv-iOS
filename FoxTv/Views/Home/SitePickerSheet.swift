@@ -1,11 +1,14 @@
 import SwiftUI
 
 /// 点击左上角 Logo 弹出的一体化极速切源面板
-/// 1. 顶部直接展示内置订阅源（主用源二（一）/（二）/（三）、饭太硬主配置），点一下直接切换并加载，无需再点“确定导入”
-/// 2. 下方直接展示当前所有可用站点，点一下直接切换并关闭弹窗，首页立即刷新
+/// 1. 顶部内置订阅源（主用源二（一）/（二）/（三）、饭太硬主配置），点一下直接切换生效；
+/// 2. 下方当前可用站点列表，点「配置|中心」直接弹出内嵌配置中心网页，点其他站点立即切换并刷新首页。
 struct SitePickerSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+
+    @State private var configCenterTarget: IdentifiableURL?
+    @State private var localNotice: String?
 
     var body: some View {
         NavigationStack {
@@ -16,6 +19,7 @@ struct SitePickerSheet: View {
                         let isCurrent = appState.configURL == preset.url
                         Button {
                             guard !appState.isLoadingConfig else { return }
+                            localNotice = nil
                             Task {
                                 await appState.importConfig(from: preset.url)
                                 if appState.configError == nil {
@@ -51,6 +55,11 @@ struct SitePickerSheet: View {
                             .font(.caption)
                             .foregroundColor(.red)
                     }
+                    if let localNotice {
+                        Text(localNotice)
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
                 } header: {
                     HStack {
                         Text("切换订阅源（点击直切）")
@@ -62,19 +71,33 @@ struct SitePickerSheet: View {
                     }
                 }
 
-                // 站点列表极速直切（点一下立刻切换并关闭）
+                // 站点列表极速直切（点击「配置|中心」直接弹出内嵌配置中心）
                 Section("选择站点（点击直切）") {
                     ForEach(appState.usableSites) { site in
                         Button {
-                            appState.selectSite(site)
-                            dismiss()
+                            if site.isConfigCenterSite {
+                                Task {
+                                    if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: site) {
+                                        configCenterTarget = IdentifiableURL(url: url)
+                                    } else {
+                                        localNotice = "暂未获取到配置中心地址，请先确保已切换至主用源二（猫源）"
+                                    }
+                                }
+                            } else {
+                                appState.selectSite(site)
+                                dismiss()
+                            }
                         } label: {
                             HStack {
                                 Text(site.name)
                                     .font(.body)
                                     .foregroundColor(.primary)
                                 Spacer()
-                                if appState.activeSite?.key == site.key {
+                                if site.isConfigCenterSite {
+                                    Image(systemName: "safari")
+                                        .font(.subheadline)
+                                        .foregroundColor(.accentColor)
+                                } else if appState.activeSite?.key == site.key {
                                     Image(systemName: "checkmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundColor(.accentColor)
@@ -92,6 +115,9 @@ struct SitePickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+            }
+            .sheet(item: $configCenterTarget) { target in
+                InAppWebViewSheet(url: target.url, title: "猫源配置中心")
             }
         }
     }

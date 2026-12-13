@@ -175,6 +175,18 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
                p.contains("wexconfig") ||
                p.contains("/config")
     }
+
+    /// 是否参与全站并发聚合搜索（严格过滤不可搜、豆瓣、配置中心、我的网盘、推送、公告占位）
+    var isSearchEligible: Bool {
+        guard searchable && capability.isSupportedOniOS else { return false }
+        if isDoubanSite || isNoticePlaceholder || isConfigCenterSite { return false }
+        let k = key.lowercased()
+        if name.contains("我的云盘") || name.contains("我的网盘") || name.contains("手机") && name.contains("推送") ||
+           k.contains("mydrive") || k.contains("push_agent") {
+            return false
+        }
+        return true
+    }
 }
 
 struct TVBoxLiveSource: Identifiable, Codable, Equatable, Hashable {

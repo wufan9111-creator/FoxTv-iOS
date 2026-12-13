@@ -3,10 +3,10 @@ import Network
 import AVFoundation
 
 /// 本地 HTTP 代理服务（基于 Apple 原生 Network.framework）
-/// 职责：
-/// 1. `/m3u8`：拦截 M3U8 列表，执行智能去广告过滤（M3U8AdFilter）并返回干净分片；
-/// 2. `/stream`：为夸克/阿里/UC 网盘 4K 直链注入 Cookie / Referer / UA 并完整透传 HTTP Range；
-/// 3. 配置后台音频会话保活，避免切后台或投屏时代理被系统挂起断流。
+/// 1. `filterM3U8Ads == true`：拉取 M3U8 文本，执行智能去广告过滤（M3U8AdFilter）并返回干净分片；
+/// 2. `filterM3U8Ads == false`：使用 `URLSession.bytes(for:)` **流式分块转发**（64KB chunk），
+///    完整透传 HTTP Range 与网盘鉴权头，内存恒定 < 2MB，彻底根治 GB 级 4K 原画 OOM 闪退；
+/// 3. 配置后台音频会话保活，避免切后台或投屏时断流。
 final class LocalProxyServer: @unchecked Sendable {
     static let shared = LocalProxyServer()
 
@@ -70,14 +70,13 @@ final class LocalProxyServer: @unchecked Sendable {
         }
     }
 
-    /// 为指定播放地址生成本地代理 URL（支持 M3U8 去广告或网盘鉴权透传）
+    /// 为指定播放地址生成本地代理 URL
     func registerProxyURL(for targetURL: URL, headers: [String: String], filterM3U8Ads: Bool) -> URL {
         startIfNeeded()
         guard port > 0 else { return targetURL }
 
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         lock.lock()
-        // 清理过旧 token，防止内存增长
         if proxyTokens.count > 64 {
             proxyTokens.removeAll()
         }
@@ -119,7 +118,6 @@ final class LocalProxyServer: @unchecked Sendable {
                 }
             }
 
-            // 解析 /proxy/<token>[.m3u8]
             guard path.hasPrefix("/proxy/") else {
                 self.sendError(connection: connection, status: "404 Not Found")
                 return
@@ -139,19 +137,21 @@ final class LocalProxyServer: @unchecked Sendable {
             }
 
             Task {
-                await self.forward(target: target, method: method, rangeHeader: incomingRange, connection: connection)
+                if target.filterM3U8Ads {
+                    await self.forwardM3U8(target: target, method: method, connection: connection)
+                } else {
+                    await self.forwardStream(target: target, method: method, rangeHeader: incomingRange, connection: connection)
+                }
             }
         }
     }
 
-    private func forward(target: ProxyTarget, method: String, rangeHeader: String?, connection: NWConnection) async {
+    /// 仅对 M3U8 文本走内存过滤（体积通常仅数十 KB）
+    private func forwardM3U8(target: ProxyTarget, method: String, connection: NWConnection) async {
         var req = URLRequest(url: target.url, timeoutInterval: 25)
         req.httpMethod = method
         for (k, v) in target.headers {
             req.setValue(v, forHTTPHeaderField: k)
-        }
-        if let rangeHeader, !target.filterM3U8Ads {
-            req.setValue(rangeHeader, forHTTPHeaderField: "Range")
         }
 
         do {
@@ -162,17 +162,15 @@ final class LocalProxyServer: @unchecked Sendable {
             }
 
             var payload = data
-            var contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+            var contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "application/vnd.apple.mpegurl; charset=utf-8"
 
-            if target.filterM3U8Ads,
-               let text = String(data: data, encoding: .utf8),
-               text.contains("#EXTM3U") {
+            if let text = String(data: data, encoding: .utf8), text.contains("#EXTM3U") {
                 let filtered = M3U8AdFilter.filter(text, baseURL: http.url ?? target.url)
                 payload = Data(filtered.utf8)
                 contentType = "application/vnd.apple.mpegurl; charset=utf-8"
             }
 
-            var headerLines: [String] = [
+            let headerLines: [String] = [
                 "HTTP/1.1 \(http.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))",
                 "Content-Type: \(contentType)",
                 "Content-Length: \(payload.count)",
@@ -180,21 +178,93 @@ final class LocalProxyServer: @unchecked Sendable {
                 "Access-Control-Allow-Origin: *",
                 "Connection: close"
             ]
-            if let contentRange = http.value(forHTTPHeaderField: "Content-Range"), !target.filterM3U8Ads {
-                headerLines.append("Content-Range: \(contentRange)")
-            }
-
-            let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-            var full = headerData
+            var full = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
             if method != "HEAD" {
                 full.append(payload)
             }
-
             connection.send(content: full, completion: .contentProcessed { _ in
                 connection.cancel()
             })
         } catch {
             sendError(connection: connection, status: "502 Bad Gateway")
+        }
+    }
+
+    /// 大文件 4K 原画流式分块转发（不将整文件读入内存，彻底避免 OOM）
+    private func forwardStream(target: ProxyTarget, method: String, rangeHeader: String?, connection: NWConnection) async {
+        var req = URLRequest(url: target.url, timeoutInterval: 30)
+        req.httpMethod = method
+        for (k, v) in target.headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let rangeHeader {
+            req.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+
+        do {
+            let (asyncBytes, response) = try await URLSession.shared.bytes(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                sendError(connection: connection, status: "502 Bad Gateway")
+                return
+            }
+
+            let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+            var headerLines: [String] = [
+                "HTTP/1.1 \(http.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))",
+                "Content-Type: \(contentType)",
+                "Accept-Ranges: bytes",
+                "Access-Control-Allow-Origin: *",
+                "Connection: close"
+            ]
+            if let contentLength = http.value(forHTTPHeaderField: "Content-Length") {
+                headerLines.append("Content-Length: \(contentLength)")
+            }
+            if let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
+                headerLines.append("Content-Range: \(contentRange)")
+            }
+
+            let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+            guard await sendChunk(headerData, on: connection) else {
+                connection.cancel()
+                return
+            }
+
+            if method == "HEAD" {
+                connection.cancel()
+                return
+            }
+
+            // 按 64KB 缓冲分块流式发送，保持低内存占用
+            let chunkSize = 65536
+            var buffer = Data()
+            buffer.reserveCapacity(chunkSize)
+
+            for try await byte in asyncBytes {
+                buffer.append(byte)
+                if buffer.count >= chunkSize {
+                    let ok = await sendChunk(buffer, on: connection)
+                    buffer.removeAll(keepingCapacity: true)
+                    if !ok {
+                        connection.cancel()
+                        return
+                    }
+                }
+            }
+
+            if !buffer.isEmpty {
+                _ = await sendChunk(buffer, on: connection)
+            }
+            connection.cancel()
+        } catch {
+            sendError(connection: connection, status: "502 Bad Gateway")
+        }
+    }
+
+    private func sendChunk(_ data: Data, on connection: NWConnection) async -> Bool {
+        await withCheckedContinuation { continuation in
+            connection.send(content: data, completion: .contentProcessed { error in
+                continuation.resume(returning: error == nil)
+            })
         }
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 统一站点调度与多源并发聚合搜索引擎
+/// 统一站点调度与流式多源并发聚合搜索引擎
 enum SiteEngine {
 
     static func fetchHome(site: TVBoxSite) async throws -> ([VideoCategory], [VideoItem]) {
@@ -48,50 +48,86 @@ enum SiteEngine {
         }
     }
 
-    /// 多源并发聚合搜索：并发请求所有可用站点，自动去重并按清晰度与响应速度排序
-    static func aggregateSearch(
+    /// 流式多源并发聚合搜索：
+    /// 1. 严格过滤不可搜、豆瓣、配置中心、我的网盘与公告占位项；
+    /// 2. 每站 8 秒独立超时保护，超时自动取消不拖慢全局；
+    /// 3. 哪个站点先返回结果立刻 yield，UI 实时渲染，告别死等转圈。
+    static func aggregateSearchStream(
         keyword: String,
         sites: [TVBoxSite],
-        sortByQualityFirst: Bool = true
-    ) async -> [VideoItem] {
+        perSiteTimeoutSeconds: Double = 8.0
+    ) -> AsyncStream<[VideoItem]> {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        let targetSites = sites.filter { $0.isSearchEligible }
 
-        let targetSites = sites.filter { $0.searchable && $0.capability.isSupportedOniOS }
+        return AsyncStream { continuation in
+            guard !trimmed.isEmpty, !targetSites.isEmpty else {
+                continuation.finish()
+                return
+            }
 
-        var allResults: [VideoItem] = []
-
-        await withTaskGroup(of: [VideoItem].self) { group in
-            for site in targetSites {
-                group.addTask {
-                    switch site.capability {
-                    case .cms:
-                        return (try? await CMSClient.search(site: site, keyword: trimmed)) ?? []
-                    case .drpyJS:
-                        return (try? await DrpyJSEngine.shared.search(site: site, keyword: trimmed)) ?? []
-                    case .catPawOpen:
-                        return (try? await CatPawOpenRuntime.shared.search(site: site, keyword: trimmed)) ?? []
-                    case .cloudNative:
-                        return await PanSearchService.shared.searchAsVideos(keyword: trimmed, site: site)
-                    default:
-                        return []
+            let task = Task {
+                await withTaskGroup(of: [VideoItem].self) { group in
+                    for site in targetSites {
+                        group.addTask {
+                            await searchSingleSiteWithTimeout(
+                                site: site,
+                                keyword: trimmed,
+                                timeoutSeconds: perSiteTimeoutSeconds
+                            )
+                        }
                     }
+
+                    for await batch in group {
+                        if Task.isCancelled { break }
+                        if !batch.isEmpty {
+                            continuation.yield(batch)
+                        }
+                    }
+                }
+                continuation.finish()
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    private static func searchSingleSiteWithTimeout(
+        site: TVBoxSite,
+        keyword: String,
+        timeoutSeconds: Double
+    ) async -> [VideoItem] {
+        await withTaskGroup(of: [VideoItem].self) { group in
+            group.addTask {
+                switch site.capability {
+                case .cms:
+                    return (try? await CMSClient.search(site: site, keyword: keyword)) ?? []
+                case .drpyJS:
+                    return (try? await DrpyJSEngine.shared.search(site: site, keyword: keyword)) ?? []
+                case .catPawOpen:
+                    return (try? await CatPawOpenRuntime.shared.search(site: site, keyword: keyword)) ?? []
+                case .cloudNative:
+                    return await PanSearchService.shared.searchAsVideos(keyword: keyword, site: site)
+                default:
+                    return []
                 }
             }
 
-            for await batch in group {
-                allResults.append(contentsOf: batch)
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                return []
             }
-        }
 
-        // 合并去重（按 siteKey + title 去重）
-        var seen = Set<String>()
-        let unique = allResults.filter { item in
-            let dedupeKey = "\(item.siteKey)::\(item.title.lowercased())"
-            return seen.insert(dedupeKey).inserted
+            let first = await group.next() ?? []
+            group.cancelAll()
+            return first
         }
+    }
 
-        return unique.sorted { a, b in
+    static func sortResults(_ items: [VideoItem], sortByQualityFirst: Bool) -> [VideoItem] {
+        items.sorted { a, b in
             if sortByQualityFirst {
                 let qa = qualityRank(a.resolutionTag)
                 let qb = qualityRank(b.resolutionTag)

@@ -47,6 +47,18 @@ struct MPVPlayerSurfaceView: UIViewRepresentable {
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
+
+        /// 横竖屏旋转或容器尺寸变化时实时同步 Metal drawableSize 与 contentsScale，防止黑屏/错位/冻结
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let scale = window?.screen.scale ?? UIScreen.main.scale
+            metalLayer.contentsScale = scale
+            metalLayer.frame = bounds
+            let newSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+            if metalLayer.drawableSize != newSize {
+                metalLayer.drawableSize = newSize
+            }
+        }
     }
 
     final class Coordinator {
@@ -173,15 +185,40 @@ struct MPVPlayerSurfaceView: UIViewRepresentable {
             if let referer = headers["Referer"] {
                 setPropertyString(mpv, "referrer", referer)
             }
-            let extraHeaders = headers
+
+            // 使用 MPV_FORMAT_NODE_ARRAY 字符串数组注入多 HTTP Header，
+            // 避免夸克 / UC Cookie 自带逗号 `,` 被 MPV 字符串切分导致 403
+            let headerFields = headers
                 .filter { $0.key != "User-Agent" && $0.key != "Referer" }
                 .map { "\($0.key): \($0.value)" }
-                .joined(separator: ",")
-            if !extraHeaders.isEmpty {
-                setPropertyString(mpv, "http-header-fields", extraHeaders)
-            }
+            setHeaderFieldsArray(mpv, headerFields)
 
             command(mpv, ["loadfile", url.absoluteString, "replace"])
+        }
+
+        private func setHeaderFieldsArray(_ handle: OpaquePointer, _ fields: [String]) {
+            var cStrings = fields.map { strdup($0) }
+            defer {
+                for ptr in cStrings where ptr != nil { free(ptr) }
+            }
+            var nodes = cStrings.map { ptr -> mpv_node in
+                var n = mpv_node()
+                n.format = MPV_FORMAT_STRING
+                n.u.string = ptr
+                return n
+            }
+            nodes.withUnsafeMutableBufferPointer { buf in
+                var list = mpv_node_list()
+                list.num = Int32(buf.count)
+                list.values = buf.baseAddress
+                list.keys = nil
+                withUnsafeMutablePointer(to: &list) { listPtr in
+                    var root = mpv_node()
+                    root.format = MPV_FORMAT_NODE_ARRAY
+                    root.u.list = listPtr
+                    _ = mpv_set_property(handle, "http-header-fields", MPV_FORMAT_NODE, &root)
+                }
+            }
         }
 
         private func startEventLoop() {

@@ -9,9 +9,40 @@ struct CloudDriveView: View {
     @State private var folderStack: [(id: String, name: String)] = [("0", "根目录")]
     @State private var isLoadingFiles = false
     @State private var statusMessage: String?
+    @State private var configCenterTarget: IdentifiableURL?
+    @State private var showClearConfirm = false
+    @State private var isClearing = false
 
     var body: some View {
         List {
+            // 猫源统一配置中心入口
+            Section {
+                Button {
+                    Task { await openCatPawConfigCenter() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "safari.fill")
+                            .font(.title2)
+                            .foregroundColor(.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("打开猫源配置中心登录")
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                            Text("内嵌网页直接登录夸克 / UC / 百度 / 115 等全网盘")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text("推荐方式 · 统一配置中心")
+            }
+
             Section {
                 ForEach(CloudDriveType.allCases) { drive in
                     let account = appState.cloudAccounts.first { $0.drive == drive }
@@ -123,12 +154,62 @@ struct CloudDriveView: View {
                         .foregroundColor(.orange)
                 }
             }
+
+            Section {
+                Button(role: .destructive) {
+                    showClearConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        if isClearing {
+                            ProgressView()
+                                .padding(.trailing, 6)
+                            Text("正在清除...")
+                        } else {
+                            Label("清除所有网盘账号与登录状态", systemImage: "trash")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Spacer()
+                    }
+                }
+                .disabled(isClearing)
+            } footer: {
+                Text("将同时清空本机 Keychain 凭证、内嵌网页 Cookie/存储以及猫源本地持久化配置。")
+            }
         }
         .navigationTitle("网盘 4K 管理")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $loginDrive) { drive in
             QRLoginSheet(drive: drive)
                 .environmentObject(appState)
+        }
+        .sheet(item: $configCenterTarget) { target in
+            InAppWebViewSheet(url: target.url, title: "猫源配置中心")
+        }
+        .alert("确认清除所有网盘账号？", isPresented: $showClearConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("确认清除", role: .destructive) {
+                Task {
+                    isClearing = true
+                    browsingDrive = nil
+                    files = []
+                    await appState.clearAllCloudAccountsAndWebData()
+                    isClearing = false
+                    statusMessage = "已彻底清除所有网盘账号、网页 Cookie 与猫源本地配置"
+                }
+            }
+        } message: {
+            Text("清除后需重新扫码或通过配置中心登录网盘账号。")
+        }
+    }
+
+    private func openCatPawConfigCenter() async {
+        let configSite = appState.config.sites.first(where: { $0.isConfigCenterSite })
+            ?? appState.config.sites.first(where: { $0.capability == .catPawOpen })
+        if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: configSite) {
+            configCenterTarget = IdentifiableURL(url: url)
+        } else {
+            statusMessage = "未检测到运行中的 CatPawOpen 猫源，请先在首页左上角切换至「主用源二（一/二/三）」"
         }
     }
 

@@ -408,12 +408,18 @@ struct HomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                if message.contains("配置中心") || appState.activeSite?.capability == .catPawOpen {
-                    Button("打开配置中心") {
+                if message.contains("配置中心") || message.localizedCaseInsensitiveContains("cookie") || appState.activeSite?.capability == .catPawOpen {
+                    Button("打开配置中心登录") {
                         Task { await openConfigCenter(hint: message) }
                     }
                     .buttonStyle(.bordered)
                 }
+
+                Button("全站搜索") {
+                    searchPresetKeyword = ""
+                    showSearch = true
+                }
+                .buttonStyle(.bordered)
 
                 Button("切换站点") {
                     showSitePicker = true
