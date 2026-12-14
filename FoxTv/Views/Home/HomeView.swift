@@ -43,7 +43,18 @@ struct HomeView: View {
                         configCenterBanner
                     }
 
-                    if isLoading && videos.isEmpty {
+                    if appState.isLoadingConfig && videos.isEmpty {
+                        VStack(spacing: 14) {
+                            ProgressView()
+                                .controlSize(.large)
+                            Text("正在启动主源一，请稍候…")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 300)
+                    } else if appState.usableSites.isEmpty {
+                        bootstrapFailedView
+                    } else if isLoading && videos.isEmpty {
                         ProgressView("正在加载「\(appState.activeSite?.name ?? "站点")」片单...")
                             .frame(maxWidth: .infinity, minHeight: 260)
                     } else if let loadError, videos.isEmpty {
@@ -429,6 +440,37 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 50)
+    }
+
+    private var bootstrapFailedView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 40))
+                .foregroundColor(.orange)
+            Text("主源一连接失败")
+                .font(.headline)
+                .foregroundColor(.white)
+            if let err = appState.configError, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+            HStack(spacing: 12) {
+                Button("重新连接主源一") {
+                    Task { await appState.bootstrapDefaultSourceIfNeeded() }
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("切换备用线") {
+                    showSitePicker = true
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 60)
     }
 
     private var emptyPromptView: some View {

@@ -30,6 +30,16 @@ struct TVBoxConfig: Codable, Equatable {
     }
 }
 
+/// 聚合搜索左侧 4 大分类（每个可搜站点归属唯一）
+enum SearchCategory: String, CaseIterable, Identifiable, Hashable {
+    case movies = "影视"
+    case animeDrama = "动漫剧"
+    case live = "直播"
+    case music = "音乐"
+
+    var id: String { rawValue }
+}
+
 /// 站点能力分类（方便在 iOS 端精准调度）
 enum SiteCapability: String, Codable, Hashable {
     case cms          // type 0/1 苹果 CMS 采集源
@@ -260,6 +270,21 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         if name.contains("音乐") { return 7 }
         if name.contains("哔哩") || n.contains("bili") { return 8 }
         return 2
+    }
+
+    /// 聚合搜索所属大类（确保每个可搜站点归属唯一）
+    /// - 影视：秒播/采集(2) + 哔哩影视/合集(8) + 主力 4K 网盘(10) + 后台盘搜兜底
+    /// - 动漫剧：动漫(5) + 漫剧/短剧(6)
+    /// - 直播：直播(3) + 体育(4)
+    /// - 音乐：音乐(7)
+    var searchCategory: SearchCategory {
+        if isHiddenPanSearchSite { return .movies }
+        switch pickerSortOrder {
+        case 5, 6: return .animeDrama
+        case 3, 4: return .live
+        case 7: return .music
+        default: return .movies
+        }
     }
 
     /// 是否参与全站并发聚合搜索（剔除彻底过滤站、豆瓣、配置中心、我的网盘；保留 5 个盘搜兜底站）

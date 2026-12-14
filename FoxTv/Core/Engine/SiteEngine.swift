@@ -74,8 +74,9 @@ enum SiteEngine {
 
                     for await batch in group {
                         if Task.isCancelled { break }
-                        // 过滤掉明确低于 1080P 的低画质结果（未标清晰度的秒播源保留）
-                        let filtered = batch.filter { !$0.isLowQuality }
+                        // 1. 过滤掉明确低于 1080P 的低画质结果（未标清晰度的秒播源保留）
+                        // 2. 关键词相关性过滤：剔除站点搜不到时强行返回的热门凑数片
+                        let filtered = batch.filter { !$0.isLowQuality && isTitleRelevant(title: $0.title, keyword: trimmed) }
                         if !filtered.isEmpty {
                             continuation.yield(filtered)
                         }
@@ -120,41 +121,97 @@ enum SiteEngine {
         }
     }
 
-    /// 聚合搜索结果三档重排：
-    /// 1. 强制优先级：秒播影视站 (0) > 正规 4K 网盘站 (1) > 盘搜兜底站 (2)；
-    /// 2. 秒播内部按清晰度（可选）与响应速度排序；
-    /// 3. 网盘与盘搜内部按「原画/4K > 1080P > 响应速度」排序。
-    static func sortResults(_ items: [VideoItem], sites: [TVBoxSite], sortByQualityFirst: Bool) -> [VideoItem] {
+    /// 归一化片名/关键词（去空格与常见标点、转小写）
+    static func normalizedSearchText(_ text: String) -> String {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        let scalars = folded.unicodeScalars.filter { scalar in
+            !CharacterSet.whitespacesAndNewlines.contains(scalar) &&
+            !CharacterSet.punctuationCharacters.contains(scalar) &&
+            !CharacterSet.symbols.contains(scalar)
+        }
+        return String(String.UnicodeScalarView(scalars)).lowercased()
+    }
+
+    /// 关键词相关性校验：剔除站点搜不到时强行返回的毫不相干热门凑数片
+    static func isTitleRelevant(title: String, keyword: String) -> Bool {
+        let normTitle = normalizedSearchText(title)
+        let normKeyword = normalizedSearchText(keyword)
+        guard !normTitle.isEmpty, !normKeyword.isEmpty else { return false }
+
+        // 1. 整体直接包含
+        if normTitle.contains(normKeyword) {
+            return true
+        }
+
+        // 2. 多词空格分词：所有非空词段均命中
+        let tokens = keyword
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map(normalizedSearchText)
+            .filter { !$0.isEmpty }
+        if tokens.count > 1 && tokens.allSatisfy({ normTitle.contains($0) }) {
+            return true
+        }
+
+        // 3. 长片名（>= 4 字）允许有序字符高比例命中（>= 75%），兼顾如带副标题/简称的匹配
+        if normKeyword.count >= 4 {
+            let titleSet = Set(normTitle)
+            let matched = normKeyword.filter { titleSet.contains($0) }.count
+            if Double(matched) / Double(normKeyword.count) >= 0.75 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 片名匹配度打分：3 完全匹配 > 2 前缀匹配 > 1 包含匹配 > 0 高覆盖匹配
+    static func titleMatchRank(title: String, keyword: String) -> Int {
+        let normTitle = normalizedSearchText(title)
+        let normKeyword = normalizedSearchText(keyword)
+        guard !normKeyword.isEmpty else { return 0 }
+        if normTitle == normKeyword { return 3 }
+        if normTitle.hasPrefix(normKeyword) { return 2 }
+        if normTitle.contains(normKeyword) { return 1 }
+        return 0
+    }
+
+    /// 分类内部精准排序：
+    /// - 影视分类：片名匹配度 > 来源档位（秒播影视 0 > 正规 4K 网盘 1 > 盘搜兜底 2） > 画质（原画/4K > 1080P） > 响应速度
+    /// - 动漫剧 / 直播 / 音乐分类：片名匹配度 > 响应速度
+    static func sortResults(
+        _ items: [VideoItem],
+        keyword: String,
+        category: SearchCategory,
+        sites: [TVBoxSite]
+    ) -> [VideoItem] {
         let hiddenSearchKeys = Set(sites.filter(\.isHiddenPanSearchSite).map(\.key))
         let cloudKeys = Set(sites.filter(\.isCloudPanSite).map(\.key))
 
-        func tier(for item: VideoItem) -> Int {
+        func sourceTier(for item: VideoItem) -> Int {
             if hiddenSearchKeys.contains(item.siteKey) { return 2 } // 盘搜兜底排最末
             if cloudKeys.contains(item.siteKey) { return 1 }        // 正规 4K 网盘居中
             return 0                                                // 秒播影视站最前
         }
 
         return items.sorted { a, b in
-            let ta = tier(for: a)
-            let tb = tier(for: b)
-            if ta != tb {
-                return ta < tb
-            }
-            if ta > 0 {
-                // 网盘 / 盘搜内部：原画/4K > 1080P > 响应速度
+            // 1. 片名匹配度优先
+            let ma = titleMatchRank(title: a.title, keyword: keyword)
+            let mb = titleMatchRank(title: b.title, keyword: keyword)
+            if ma != mb { return ma > mb }
+
+            if category == .movies {
+                // 2. 来源档位：秒播 > 正规 4K 网盘 > 盘搜兜底
+                let ta = sourceTier(for: a)
+                let tb = sourceTier(for: b)
+                if ta != tb { return ta < tb }
+
+                // 3. 画质：原画/4K > 1080P > 其他
                 let qa = qualityRank(a)
                 let qb = qualityRank(b)
                 if qa != qb { return qa > qb }
-                return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
-            } else {
-                // 秒播内部：清晰度（若开启）+ 响应速度
-                if sortByQualityFirst {
-                    let qa = qualityRank(a)
-                    let qb = qualityRank(b)
-                    if qa != qb { return qa > qb }
-                }
-                return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
             }
+
+            // 4. 响应速度
+            return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
         }
     }
 

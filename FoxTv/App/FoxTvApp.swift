@@ -10,11 +10,8 @@ struct FoxTvApp: App {
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)
                 .task {
-                    // 若尚未加载过猫源站点且 NodeMobile 就绪，启动时自动拉取默认主力订阅（主源一）
-                    if CatPawOpenRuntime.isAvailable,
-                       !appState.config.sites.contains(where: { $0.capability == .catPawOpen }) {
-                        await appState.importConfig(from: appState.configURL)
-                    }
+                    // 启动自动直进主源一（失败自动依次回退备用一/备用二）
+                    await appState.bootstrapDefaultSourceIfNeeded()
                     await appState.checkForUpdatesIfNeeded()
                 }
         }

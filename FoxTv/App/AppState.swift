@@ -116,6 +116,62 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(site.key, forKey: activeSiteKeyStorage)
     }
 
+    /// 启动时自动引导拉取默认主力猫源：主源一 → 失败自动回退备用一 → 备用二，杜绝空屏
+    func bootstrapDefaultSourceIfNeeded() async {
+        guard CatPawOpenRuntime.isAvailable else { return }
+        if config.sites.contains(where: { $0.capability == .catPawOpen }) {
+            return
+        }
+
+        // 构建去重后的有序尝试队列：优先当前已选猫源，再依次尝试主源一、备用一、备用二
+        var candidates: [String] = []
+        if CatPawOpenRuntime.isCatPawURL(configURL) {
+            candidates.append(configURL)
+        }
+        for preset in BuiltInSources.presetSubscriptions {
+            if !candidates.contains(preset.url) {
+                candidates.append(preset.url)
+            }
+        }
+
+        isLoadingConfig = true
+        configError = nil
+        var lastError: String?
+
+        for candidateURL in candidates {
+            do {
+                let external = try await CatPawOpenRuntime.shared.fetchSubscription(from: candidateURL)
+                let merged = BuiltInSources.mergeWithExternal(external)
+                if merged.sites.contains(where: { $0.capability == .catPawOpen }) {
+                    self.configURL = candidateURL
+                    self.config = merged
+                    UserDefaults.standard.set(candidateURL, forKey: configURLKey)
+                    if let encoded = try? JSONEncoder().encode(merged) {
+                        UserDefaults.standard.set(encoded, forKey: cachedConfigKey)
+                    }
+                    DualTrackNetwork.shared.updateHosts(merged.hosts)
+
+                    let newUsable = merged.sites.filter {
+                        $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite
+                    }
+                    if let douban = newUsable.first(where: { $0.isDoubanSite }) {
+                        selectSite(douban)
+                    } else if let first = newUsable.first {
+                        selectSite(first)
+                    }
+                    self.configError = nil
+                    self.isLoadingConfig = false
+                    return
+                }
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+
+        self.configError = lastError ?? "主源一及备用线路均连接失败，请检查网络后重试"
+        self.isLoadingConfig = false
+    }
+
     func importConfig(from urlString: String) async {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
