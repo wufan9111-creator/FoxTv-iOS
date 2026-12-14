@@ -156,7 +156,7 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         return name.contains("豆瓣") || k.contains("douban") || a.contains("douban") || p.contains("douban") || k.contains("doudou")
     }
 
-    /// 是否为非影视公告/日期占位条目
+    /// 是否为非影视公告/日期占位条目（纯字符判断，零正则编译开销）
     var isNoticePlaceholder: Bool {
         let lowerName = name.lowercased()
         let lowerKey = key.lowercased()
@@ -169,8 +169,13 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         if lowerKey == "cc" && name.contains("广告") {
             return true
         }
-        if name.range(of: #"^(?:日期[:：]?)?\s*20\d{6}"#, options: .regularExpression) != nil {
-            return true
+        // 纯字符前缀判断类似 "20260412" 的日期占位名（不编译正则表达式）
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("20") && trimmed.count >= 8 {
+            let prefix8 = trimmed.prefix(8)
+            if prefix8.allSatisfy({ $0 >= "0" && $0 <= "9" }) {
+                return true
+            }
         }
         return false
     }

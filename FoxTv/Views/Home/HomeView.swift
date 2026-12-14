@@ -262,7 +262,9 @@ struct HomeView: View {
 
     /// 毛玻璃卡片式轮播图：底层模糊氛围底图 + 左侧完整竖版海报(96x140) + 右侧标题/评分/备注，任意机型比例协调不变形
     private var bannerCarousel: some View {
-        TabView {
+        let currentUA = appState.activeSite?.ua
+        let currentHeaders = appState.activeSite?.headers
+        return TabView {
             ForEach(bannerItems) { item in
                 Group {
                     if isActiveDouban {
@@ -270,14 +272,14 @@ struct HomeView: View {
                             searchPresetKeyword = item.title
                             showSearch = true
                         } label: {
-                            bannerCardContent(item: item)
+                            bannerCardContent(item: item, siteUA: currentUA, siteHeaders: currentHeaders)
                         }
                         .buttonStyle(.plain)
                     } else {
                         NavigationLink {
                             VideoDetailView(item: item)
                         } label: {
-                            bannerCardContent(item: item)
+                            bannerCardContent(item: item, siteUA: currentUA, siteHeaders: currentHeaders)
                         }
                         .buttonStyle(.plain)
                     }
@@ -290,13 +292,13 @@ struct HomeView: View {
         .frame(height: 184)
     }
 
-    private func bannerCardContent(item: VideoItem) -> some View {
+    private func bannerCardContent(item: VideoItem, siteUA: String?, siteHeaders: [String: String]?) -> some View {
         ZStack {
             // 底层：铺满海报 + 高斯模糊 + 深色半透明氛围蒙层
             CachedAsyncImage(
                 urlString: item.posterURL,
-                siteUA: appState.activeSite?.ua,
-                siteHeaders: appState.activeSite?.headers
+                siteUA: siteUA,
+                siteHeaders: siteHeaders
             ) {
                 LinearGradient(
                     colors: [Color.accentColor.opacity(0.35), Color.black],
@@ -320,8 +322,8 @@ struct HomeView: View {
             HStack(spacing: 14) {
                 CachedAsyncImage(
                     urlString: item.posterURL,
-                    siteUA: appState.activeSite?.ua,
-                    siteHeaders: appState.activeSite?.headers
+                    siteUA: siteUA,
+                    siteHeaders: siteHeaders
                 ) {
                     ZStack {
                         Color.white.opacity(0.1)
@@ -394,9 +396,12 @@ struct HomeView: View {
     }
 
     private var posterGrid: some View {
-        LazyVGrid(columns: columns, spacing: 14) {
+        let currentUA = appState.activeSite?.ua
+        let currentHeaders = appState.activeSite?.headers
+        let doubanMode = isActiveDouban
+        return LazyVGrid(columns: columns, spacing: 14) {
             ForEach(videos) { item in
-                if isActiveDouban {
+                if doubanMode {
                     // 豆瓣推荐墙：点击直接跳转 SearchView 触发全站并发聚合搜索
                     Button {
                         searchPresetKeyword = item.title
@@ -404,8 +409,8 @@ struct HomeView: View {
                     } label: {
                         PosterCardView(
                             item: item,
-                            siteUA: appState.activeSite?.ua,
-                            siteHeaders: appState.activeSite?.headers
+                            siteUA: currentUA,
+                            siteHeaders: currentHeaders
                         )
                     }
                     .buttonStyle(.plain)
@@ -415,8 +420,8 @@ struct HomeView: View {
                     } label: {
                         PosterCardView(
                             item: item,
-                            siteUA: appState.activeSite?.ua,
-                            siteHeaders: appState.activeSite?.headers
+                            siteUA: currentUA,
+                            siteHeaders: currentHeaders
                         )
                     }
                     .buttonStyle(.plain)

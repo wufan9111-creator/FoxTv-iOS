@@ -9,6 +9,9 @@ final class AppState: ObservableObject {
     @Published var configURL: String
     @Published var config: TVBoxConfig
     @Published var activeSiteKey: String?
+    @Published private(set) var usableSites: [TVBoxSite] = []
+    @Published private(set) var searchableSites: [TVBoxSite] = []
+    @Published private(set) var activeSite: TVBoxSite?
     @Published var isLoadingConfig: Bool = false
     @Published var configError: String?
 
@@ -82,34 +85,45 @@ final class AppState: ObservableObject {
 
         DualTrackNetwork.shared.update(settings: self.settings, hosts: self.config.hosts)
         LocalProxyServer.shared.startIfNeeded()
+        rebuildSiteCaches()
     }
 
-    /// 切源面板展示的可用站点列表（彻底剔除 21 个过滤站，并隐藏 5 个盘搜兜底站；按 9 级分组稳定排序）
-    var usableSites: [TVBoxSite] {
-        config.sites
-            .filter { $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite }
-            .enumerated()
-            .sorted { lhs, rhs in
-                if lhs.element.pickerSortOrder != rhs.element.pickerSortOrder {
-                    return lhs.element.pickerSortOrder < rhs.element.pickerSortOrder
-                }
-                return lhs.offset < rhs.offset
+    /// O(1) 缓存重建：仅在 init / 切换订阅 / 切换站点时执行一次，
+    /// 预计算每个站点的 pickerSortOrder，彻底杜绝渲染循环中在主线程重复过滤与排序导致 Watchdog 强杀。
+    private func rebuildSiteCaches() {
+        var visible: [(offset: Int, site: TVBoxSite, order: Int)] = []
+        var searchable: [TVBoxSite] = []
+        visible.reserveCapacity(config.sites.count)
+        searchable.reserveCapacity(config.sites.count)
+
+        for (idx, site) in config.sites.enumerated() {
+            guard site.capability.isSupportedOniOS else { continue }
+            if site.isFilteredOutSite { continue }
+
+            if site.isSearchEligible {
+                searchable.append(site)
             }
-            .map(\.element)
-    }
-
-    /// 参与全站并发聚合搜索的站点列表（包含 5 个后台盘搜兜底站，剔除 21 个彻底过滤站及不可搜项）
-    var searchableSites: [TVBoxSite] {
-        config.sites.filter { $0.isSearchEligible }
-    }
-
-    var activeSite: TVBoxSite? {
-        let list = usableSites
-        if let key = activeSiteKey, let found = list.first(where: { $0.key == key }) {
-            return found
+            if !site.isHiddenPanSearchSite {
+                visible.append((offset: idx, site: site, order: site.pickerSortOrder))
+            }
         }
-        // 默认优先选中「豆瓣|首页」
-        return list.first(where: { $0.isDoubanSite }) ?? list.first
+
+        visible.sort { lhs, rhs in
+            if lhs.order != rhs.order {
+                return lhs.order < rhs.order
+            }
+            return lhs.offset < rhs.offset
+        }
+
+        let sortedUsable = visible.map(\.site)
+        self.usableSites = sortedUsable
+        self.searchableSites = searchable
+
+        if let key = activeSiteKey, let found = sortedUsable.first(where: { $0.key == key }) {
+            self.activeSite = found
+        } else {
+            self.activeSite = sortedUsable.first(where: { $0.isDoubanSite }) ?? sortedUsable.first
+        }
     }
 
     func saveSettings() {
@@ -122,6 +136,7 @@ final class AppState: ObservableObject {
     func selectSite(_ site: TVBoxSite) {
         activeSiteKey = site.key
         UserDefaults.standard.set(site.key, forKey: activeSiteKeyStorage)
+        rebuildSiteCaches()
     }
 
     /// 启动时自动引导拉取默认主力猫源：主源一 → 失败自动回退备用一 → 备用二，杜绝空屏
@@ -158,13 +173,11 @@ final class AppState: ObservableObject {
                         UserDefaults.standard.set(encoded, forKey: cachedConfigKey)
                     }
                     DualTrackNetwork.shared.updateHosts(merged.hosts)
+                    rebuildSiteCaches()
 
-                    let newUsable = merged.sites.filter {
-                        $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite
-                    }
-                    if let douban = newUsable.first(where: { $0.isDoubanSite }) {
+                    if let douban = self.usableSites.first(where: { $0.isDoubanSite }) {
                         selectSite(douban)
-                    } else if let first = newUsable.first {
+                    } else if let first = self.usableSites.first {
                         selectSite(first)
                     }
                     self.configError = nil
@@ -204,12 +217,12 @@ final class AppState: ObservableObject {
             }
             DualTrackNetwork.shared.updateHosts(merged.hosts)
             await DrpyJSEngine.shared.clearCache()
+            rebuildSiteCaches()
 
             // 切换订阅后：若存在「豆瓣|首页」优先默认选中，否则自动切换到新订阅下的首个可见站点
-            let newUsable = merged.sites.filter { $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite }
-            if let douban = newUsable.first(where: { $0.isDoubanSite }) {
+            if let douban = self.usableSites.first(where: { $0.isDoubanSite }) {
                 selectSite(douban)
-            } else if let first = newUsable.first {
+            } else if let first = self.usableSites.first {
                 selectSite(first)
             }
         } catch {
@@ -220,7 +233,8 @@ final class AppState: ObservableObject {
     func resetToBuiltInSources() {
         config = BuiltInSources.defaultConfig()
         UserDefaults.standard.removeObject(forKey: cachedConfigKey)
-        if let first = config.sites.first {
+        rebuildSiteCaches()
+        if let first = usableSites.first {
             selectSite(first)
         }
     }

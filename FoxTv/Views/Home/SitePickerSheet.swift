@@ -73,6 +73,7 @@ struct SitePickerSheet: View {
 
                 // 站点列表极速直切（点击「配置|中心」直接弹出内嵌配置中心）
                 Section("选择站点（点击直切）") {
+                    let activeKey = appState.activeSite?.key
                     ForEach(appState.usableSites) { site in
                         Button {
                             if site.isConfigCenterSite {
@@ -97,7 +98,7 @@ struct SitePickerSheet: View {
                                     Image(systemName: "safari")
                                         .font(.subheadline)
                                         .foregroundColor(.accentColor)
-                                } else if appState.activeSite?.key == site.key {
+                                } else if activeKey == site.key {
                                     Image(systemName: "checkmark")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundColor(.accentColor)
