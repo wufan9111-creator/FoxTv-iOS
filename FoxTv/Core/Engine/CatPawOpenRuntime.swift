@@ -56,6 +56,8 @@ actor CatPawOpenRuntime {
     private var relistenTask: Task<Control, Error>?
     private var localBundlePathCache: [String: URL] = [:]
     private var lastKnownConfigCenterURL: URL?
+    private var lastKnownBundlePort: Int?
+    private var lastBundleInfo: (path: String, url: String)?
 
     private let loopbackSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -214,10 +216,10 @@ actor CatPawOpenRuntime {
     }
 
     func resolvePlayURL(site: TVBoxSite, flag: String, id: String) async throws -> (options: [QualityStreamOption], headers: [String: String]) {
+        // NodeHost/main.mjs 通过 `'play' in params` 路由到 /play，并读取 params.play 作为 id
         let json = try await invokeSpider(site: site, params: [
-            "ac": "play",
-            "flag": flag,
-            "id": id
+            "play": id,
+            "flag": flag
         ])
 
         var rawOptions: [QualityStreamOption] = []
@@ -270,6 +272,7 @@ actor CatPawOpenRuntime {
         let profilesDir = Self.storageRoot.appendingPathComponent("Profiles", isDirectory: true)
         try? FileManager.default.removeItem(at: profilesDir)
         lastKnownConfigCenterURL = nil
+        lastKnownBundlePort = nil
     }
 
     // MARK: - CatPawOpen 本地配置中心地址解析
@@ -299,36 +302,45 @@ actor CatPawOpenRuntime {
         return URL(string: raw)
     }
 
-    /// 主动探测指定猫源的配置中心地址（支持点击「配置|中心」站点或网盘报错提示时一键打开）
+    /// 主动获取当前运行猫源的本地配置中心地址（优先通过 main.mjs catWebsite 获取实时端口，确保 100% 弹出配置网页）
     func resolveConfigCenterURL(for site: TVBoxSite?, hintText: String? = nil) async -> URL? {
         if let hint = hintText, let url = Self.extractConfigCenterURL(from: hint) {
             lastKnownConfigCenterURL = url
             return url
         }
-        if let cached = lastKnownConfigCenterURL {
-            return cached
-        }
+
+        // 1. 优先直接向本地 Node 查询当前运行 bundle 的实时端口并拼接 /website（自动处理 iOS 挂起后的 rebind）
+        var targetBundlePath: String?
+        var targetBundleURL: String?
+
         if let site, site.capability == .catPawOpen {
-            // 先查 home，若其中有首条入口则再请求一次 detail（wex/猫源通常在 detail 中返回 /website 链接）
-            if let homeJson = try? await invokeSpider(site: site, params: ["ac": "home"]) {
-                if let d = try? JSONSerialization.data(withJSONObject: homeJson),
-                   let t = String(data: d, encoding: .utf8),
-                   let url = Self.extractConfigCenterURL(from: t) {
-                    lastKnownConfigCenterURL = url
-                    return url
-                }
-                if let list = homeJson["list"] as? [[String: Any]],
-                   let firstId = list.first.map({ str($0["vod_id"]) }),
-                   !firstId.isEmpty,
-                   let detailJson = try? await invokeSpider(site: site, params: ["ac": "detail", "ids": firstId]),
-                   let d = try? JSONSerialization.data(withJSONObject: detailJson),
-                   let t = String(data: d, encoding: .utf8),
-                   let url = Self.extractConfigCenterURL(from: t) {
-                    lastKnownConfigCenterURL = url
-                    return url
-                }
+            targetBundleURL = site.api
+            if let cached = site.extDict?["localBundle"], FileManager.default.fileExists(atPath: cached) {
+                targetBundlePath = cached
+            } else if let bundleURL = DualTrackNetwork.shared.normalizedURL(from: site.api),
+                      let file = try? await ensureLocalBundle(bundleURL: bundleURL, expectedMD5: nil) {
+                targetBundlePath = file.path
             }
+        } else if let last = lastBundleInfo {
+            targetBundlePath = last.path
+            targetBundleURL = last.url
         }
+
+        if let bPath = targetBundlePath, let bURL = targetBundleURL,
+           let res = try? await callNode(bundlePath: bPath, bundleURL: bURL, spiderPath: "", params: ["catWebsite": "1"]),
+           let urlStr = res["url"] as? String,
+           let url = URL(string: urlStr) {
+            lastKnownConfigCenterURL = url
+            return url
+        }
+
+        // 2. 兜底使用已缓存的本地端口直接拼接 /website
+        if let port = lastKnownBundlePort, port > 0,
+           let url = URL(string: "http://127.0.0.1:\(port)/website") {
+            lastKnownConfigCenterURL = url
+            return url
+        }
+
         return lastKnownConfigCenterURL
     }
 
@@ -447,6 +459,11 @@ actor CatPawOpenRuntime {
 
         guard let envelope = try JSONSerialization.jsonObject(with: rawData) as? [String: Any] else {
             throw CatPawError.nodeFailed("无法解析 Node 返回数据")
+        }
+        // 缓存当前运行 bundle 的本地监听端口与路径，供配置中心直连使用
+        if let port = (envelope["port"] as? NSNumber)?.intValue, port > 0 {
+            lastKnownBundlePort = port
+            lastBundleInfo = (path: bundlePath, url: bundleURL)
         }
         if let err = envelope["error"] as? String, !err.isEmpty {
             throw CatPawError.nodeFailed(err)

@@ -74,8 +74,10 @@ enum SiteEngine {
 
                     for await batch in group {
                         if Task.isCancelled { break }
-                        if !batch.isEmpty {
-                            continuation.yield(batch)
+                        // 过滤掉明确低于 1080P 的低画质结果（未标清晰度的秒播源保留）
+                        let filtered = batch.filter { !$0.isLowQuality }
+                        if !filtered.isEmpty {
+                            continuation.yield(filtered)
                         }
                     }
                 }
@@ -118,25 +120,42 @@ enum SiteEngine {
         }
     }
 
-    static func sortResults(_ items: [VideoItem], sortByQualityFirst: Bool) -> [VideoItem] {
-        items.sorted { a, b in
-            if sortByQualityFirst {
-                let qa = qualityRank(a.resolutionTag)
-                let qb = qualityRank(b.resolutionTag)
-                if qa != qb { return qa > qb }
+    /// 聚合搜索结果重排：
+    /// 1. 强制「秒播影视站优先在前，网盘资源排在秒播之后」；
+    /// 2. 秒播内部按清晰度（可选）与响应速度排序；
+    /// 3. 网盘内部按「原画/4K > 1080P > 其他 > 响应速度」排序。
+    static func sortResults(_ items: [VideoItem], sites: [TVBoxSite], sortByQualityFirst: Bool) -> [VideoItem] {
+        let cloudKeys = Set(sites.filter(\.isCloudPanSite).map(\.key))
+        return items.sorted { a, b in
+            let aIsCloud = cloudKeys.contains(a.siteKey)
+            let bIsCloud = cloudKeys.contains(b.siteKey)
+            if aIsCloud != bIsCloud {
+                return !aIsCloud // 秒播永远在前，网盘在后
             }
-            let la = a.latencyMs ?? 9999
-            let lb = b.latencyMs ?? 9999
-            return la < lb
+            if aIsCloud {
+                // 网盘内部：原画/4K > 1080P > 响应速度
+                let qa = qualityRank(a)
+                let qb = qualityRank(b)
+                if qa != qb { return qa > qb }
+                return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+            } else {
+                // 秒播内部：清晰度（若开启）+ 响应速度
+                if sortByQualityFirst {
+                    let qa = qualityRank(a)
+                    let qb = qualityRank(b)
+                    if qa != qb { return qa > qb }
+                }
+                return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+            }
         }
     }
 
-    private static func qualityRank(_ tag: String?) -> Int {
-        switch tag {
-        case "4K": return 4
-        case "1080P": return 3
-        case "720P": return 2
-        default: return 1
-        }
+    private static func qualityRank(_ item: VideoItem) -> Int {
+        let text = "\(item.resolutionTag ?? "") \(item.remarks)".uppercased()
+        if text.contains("原画") || text.contains("REMUX") { return 5 }
+        if text.contains("4K") || text.contains("2160") || text.contains("HDR") || text.contains("杜比") { return 4 }
+        if text.contains("1080") || text.contains("蓝光") || text.contains("HD") { return 3 }
+        if text.contains("720") { return 2 }
+        return 1
     }
 }

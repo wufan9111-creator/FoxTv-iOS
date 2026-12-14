@@ -176,6 +176,27 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
                p.contains("/config")
     }
 
+    /// 是否为网盘 4K 站（用于切源面板排在秒播站之后，以及聚合搜索中秒播优先、网盘在后）
+    var isCloudPanSite: Bool {
+        if isDoubanSite || isConfigCenterSite { return false }
+        let k = key.lowercased()
+        let p = (catPawOpenPath ?? "").lowercased()
+        let n = name.lowercased()
+        let nameKeywords = ["4k", "网盘", "云盘", "玩偶", "多多", "虎斑", "木偶", "蜡笔", "快映", "盘", "夸克", "优汐", "聚剧", "二小", "雷鲸", "海绵", "闪电", "小米", "欧哥"]
+        let codeKeywords = ["wogg", "mogg", "labi", "huban", "duoduo", "kuaiying", "pan", "quark", "uc", "ali", "baidu", "115", "123", "tianyi", "seedhub", "mydrive", "cloud", "drive"]
+        if nameKeywords.contains(where: { n.contains($0) }) { return true }
+        if codeKeywords.contains(where: { k.contains($0) || p.contains($0) }) { return true }
+        return false
+    }
+
+    /// 切源面板展示分组权重：0 豆瓣|首页 → 1 配置|中心 → 2 秒播/直链影视站 → 3 网盘 4K 站
+    var pickerSortOrder: Int {
+        if isDoubanSite { return 0 }
+        if isConfigCenterSite { return 1 }
+        if isCloudPanSite { return 3 }
+        return 2
+    }
+
     /// 是否参与全站并发聚合搜索（严格过滤不可搜、豆瓣、配置中心、我的网盘、推送、公告占位）
     var isSearchEligible: Bool {
         guard searchable && capability.isSupportedOniOS else { return false }
@@ -257,6 +278,29 @@ struct VideoItem: Identifiable, Codable, Equatable, Hashable {
         self.summary = summary
         self.latencyMs = latencyMs
         self.resolutionTag = resolutionTag
+    }
+
+    /// 是否明确标注为低于 1080P 的低画质资源（未标清晰度的秒播源返回 false，避免误杀）
+    var isLowQuality: Bool {
+        let combined = "\(remarks) \(resolutionTag ?? "")".uppercased()
+        if combined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        // 若同时明确含 4K / 2160 / 1080 / 原画 / 蓝光，不判低画质
+        if combined.contains("4K") || combined.contains("2160") || combined.contains("1080") ||
+           combined.contains("原画") || combined.contains("蓝光") {
+            return false
+        }
+        let chineseLowKeywords = ["抢先", "枪版", "标清", "流畅", "360P", "480P", "720P"]
+        if chineseLowKeywords.contains(where: { combined.contains($0) }) {
+            return true
+        }
+        // 英文缩写 TC / TS / CAM 需用非字母边界匹配，避免误伤普通英文单词
+        let pattern = #"(?:^|[^A-Z])(TC|TS|CAM|HDCAM|HDTC|HDTS)(?:[^A-Z]|$)"#
+        if combined.range(of: pattern, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 }
 

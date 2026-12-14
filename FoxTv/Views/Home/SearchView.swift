@@ -67,7 +67,7 @@ struct SearchView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 190)
                 .onChange(of: sortByQualityFirst) { _ in
-                    results = SiteEngine.sortResults(results, sortByQualityFirst: sortByQualityFirst)
+                    results = SiteEngine.sortResults(results, sites: appState.usableSites, sortByQualityFirst: sortByQualityFirst)
                 }
             }
             .padding(.horizontal, 16)
@@ -189,7 +189,7 @@ struct SearchView: View {
                     }
                 }
                 if added {
-                    results = SiteEngine.sortResults(results, sortByQualityFirst: sortByQualityFirst)
+                    results = SiteEngine.sortResults(results, sites: sites, sortByQualityFirst: sortByQualityFirst)
                 }
             }
             if !Task.isCancelled {

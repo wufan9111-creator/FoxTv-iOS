@@ -421,7 +421,11 @@ async function call(instance, params, operation, drives = {}) {
         }
         return text;
     };
-    if (params.catConfig) return { result: await send('/config') };
+    if (params.catConfig) return { result: await send('/config'), port: instance.port };
+    if (params.catWebsite) {
+        await waitForRebind(instance);
+        return { result: JSON.stringify({ url: `http://127.0.0.1:${instance.port}/website`, port: instance.port }), port: instance.port };
+    }
     // A sign-in the bundle's config center runs with its own QR code (UC's TV token), for accounts the app has no
     // sign-in page for. Keep in step with host.mjs.
     if (params.catLogin) {
@@ -455,7 +459,7 @@ async function call(instance, params, operation, drives = {}) {
     const ports = instance.ports.join('|');
     const local = address => address.replace(new RegExp(`http://\\d+\\.\\d+\\.\\d+\\.\\d+:(?:${ports})/`, 'g'), `http://127.0.0.1:${instance.port}/`);
     const result = local(text), shown = loopbackPage(page && local(page));
-    return { result: shown ? withPage(result, shown) : result };
+    return { result: shown ? withPage(result, shown) : result, port: instance.port };
 }
 
 // A bundle's media proxy address from before a relisten, at the port that bundle listens on now: a stream that was

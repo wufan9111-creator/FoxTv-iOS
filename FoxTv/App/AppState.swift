@@ -59,9 +59,18 @@ final class AppState: ObservableObject {
         LocalProxyServer.shared.startIfNeeded()
     }
 
-    /// 所有真正在 iOS 端可用的站点列表（自动过滤日期/广告公告占位条目）
+    /// 所有真正在 iOS 端可用的站点列表（过滤公告占位，并按「豆瓣|首页 → 配置|中心 → 秒播影视站 → 网盘 4K 站」稳定排序）
     var usableSites: [TVBoxSite] {
-        config.sites.filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
+        config.sites
+            .filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
+            .enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.pickerSortOrder != rhs.element.pickerSortOrder {
+                    return lhs.element.pickerSortOrder < rhs.element.pickerSortOrder
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     var activeSite: TVBoxSite? {
