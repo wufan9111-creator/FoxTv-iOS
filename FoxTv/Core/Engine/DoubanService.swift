@@ -24,22 +24,24 @@ enum DoubanTab: String, CaseIterable, Identifiable {
 }
 
 enum DoubanService {
-    static func fetch(tab: DoubanTab, limit: Int = 24) async -> [VideoItem] {
+    static func fetch(tab: DoubanTab, page: Int = 1, limit: Int = 24) async -> [VideoItem] {
         let p = tab.apiParams
+        let start = max(0, (page - 1) * limit)
         var comps = URLComponents(string: "https://movie.douban.com/j/search_subjects")!
         comps.queryItems = [
             URLQueryItem(name: "type", value: p.type),
             URLQueryItem(name: "tag", value: p.tag),
             URLQueryItem(name: "sort", value: p.sort),
             URLQueryItem(name: "page_limit", value: "\(limit)"),
-            URLQueryItem(name: "page_start", value: "0")
+            URLQueryItem(name: "page_start", value: "\(start)")
         ]
         guard let url = comps.url else { return [] }
         do {
             let (data, _) = try await DualTrackNetwork.shared.fetchData(
                 url: url,
                 track: .mediaOrSite,
-                extraHeaders: ["Referer": "https://movie.douban.com/"]
+                extraHeaders: ["Referer": "https://movie.douban.com/"],
+                timeout: 12
             )
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let subjects = json["subjects"] as? [[String: Any]] else {

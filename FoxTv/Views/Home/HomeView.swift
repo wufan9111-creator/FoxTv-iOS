@@ -25,69 +25,105 @@ struct HomeView: View {
     ]
 
     private var isActiveDouban: Bool {
-        appState.activeSite?.isDoubanSite == true
+        // 启动预热阶段若尚未选中站点且已有豆瓣缓存，默认按豆瓣推荐墙模式交互（点击直跳聚搜）
+        if let site = appState.activeSite {
+            return site.isDoubanSite
+        }
+        return !videos.isEmpty || !appState.cachedDoubanVideos.isEmpty
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    topHeaderBar
+            VStack(spacing: 0) {
+                // 固定顶栏：移出 ScrollView 之外，避免 iPad 上 ScrollView/.refreshable 吞掉点击事件
+                topHeaderBar
+                    .padding(.bottom, 10)
+                    .background(Color(red: 0.05, green: 0.06, blue: 0.09))
 
-                    if !categories.isEmpty {
-                        categoryTabStrip
-                    }
-
-                    // 当前为「配置|中心」站点或检测到猫源配置中心入口时，展示一键打开卡片
-                    if appState.activeSite?.isConfigCenterSite == true || detectedConfigCenterURL != nil {
-                        configCenterBanner
-                    }
-
-                    if appState.isLoadingConfig && videos.isEmpty {
-                        VStack(spacing: 14) {
-                            ProgressView()
-                                .controlSize(.large)
-                            Text("正在启动主源一，请稍候…")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !categories.isEmpty {
+                            categoryTabStrip
                         }
-                        .frame(maxWidth: .infinity, minHeight: 300)
-                    } else if appState.usableSites.isEmpty {
-                        bootstrapFailedView
-                    } else if isLoading && videos.isEmpty {
-                        ProgressView("正在加载「\(appState.activeSite?.name ?? "站点")」片单...")
+
+                        // 当前为「配置|中心」站点或检测到猫源配置中心入口时，展示一键打开卡片
+                        if appState.activeSite?.isConfigCenterSite == true || detectedConfigCenterURL != nil {
+                            configCenterBanner
+                        }
+
+                        if appState.isLoadingConfig && videos.isEmpty && appState.cachedDoubanVideos.isEmpty {
+                            VStack(spacing: 14) {
+                                ProgressView()
+                                    .controlSize(.large)
+                                Text("正在启动主源一，请稍候…")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                        } else if appState.usableSites.isEmpty && videos.isEmpty && appState.cachedDoubanVideos.isEmpty {
+                            bootstrapFailedView
+                        } else if isLoading && videos.isEmpty {
+                            VStack(spacing: 14) {
+                                ProgressView("正在加载「\(appState.activeSite?.name ?? "站点")」片单...")
+                                Button("切换其他站点") {
+                                    showSitePicker = true
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                            }
                             .frame(maxWidth: .infinity, minHeight: 260)
-                    } else if let loadError, videos.isEmpty {
-                        errorPromptView(message: loadError)
-                    } else if videos.isEmpty {
-                        emptyPromptView
-                    } else {
-                        if selectedCategoryId == nil && bannerItems.count >= 2 {
-                            bannerCarousel
-                        }
+                        } else if let loadError, videos.isEmpty {
+                            errorPromptView(message: loadError)
+                        } else if videos.isEmpty {
+                            emptyPromptView
+                        } else {
+                            if (selectedCategoryId == nil || (isActiveDouban && selectedCategoryId == DoubanTab.recommend.rawValue)) && bannerItems.count >= 2 {
+                                bannerCarousel
+                            }
 
-                        posterGrid
+                            posterGrid
 
-                        if selectedCategoryId != nil {
-                            loadMoreFooter
+                            if selectedCategoryId != nil {
+                                loadMoreFooter
+                            }
                         }
                     }
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
                 }
-                .padding(.bottom, 24)
-            }
-            .refreshable {
-                await loadCurrentSiteHome()
+                .refreshable {
+                    await loadCurrentSiteHome()
+                }
             }
             .background(Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea())
-            .navigationBarHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                // 启动瞬间立即展示本地缓存的豆瓣片单与分类，绝不空白转圈
+                if videos.isEmpty && !appState.cachedDoubanVideos.isEmpty {
+                    categories = DoubanTab.allCases.map { VideoCategory(id: $0.rawValue, name: $0.rawValue) }
+                    selectedCategoryId = DoubanTab.recommend.rawValue
+                    videos = appState.cachedDoubanVideos
+                }
+            }
             .task(id: "\(appState.configURL)|\(appState.activeSite?.key ?? "")") {
-                // 切源立即清空上一个站点的分类条与片单，防止顶部标签残留
-                categories = []
-                videos = []
-                selectedCategoryId = nil
-                currentPage = 1
-                loadError = nil
-                detectedConfigCenterURL = nil
+                let targetIsDouban = appState.activeSite?.isDoubanSite ?? true
+                if targetIsDouban && !appState.cachedDoubanVideos.isEmpty {
+                    // 豆瓣首页命中本地缓存：保留缓存海报墙并后台静默刷新，零转圈闪烁
+                    categories = DoubanTab.allCases.map { VideoCategory(id: $0.rawValue, name: $0.rawValue) }
+                    selectedCategoryId = DoubanTab.recommend.rawValue
+                    videos = appState.cachedDoubanVideos
+                    currentPage = 1
+                    loadError = nil
+                    detectedConfigCenterURL = nil
+                } else {
+                    // 切至非豆瓣站点：立即清空上一个站点的分类条与片单，防止顶部标签残留
+                    categories = []
+                    videos = []
+                    selectedCategoryId = nil
+                    currentPage = 1
+                    loadError = nil
+                    detectedConfigCenterURL = nil
+                }
                 await loadCurrentSiteHome()
             }
             .sheet(isPresented: $showSitePicker) {
@@ -127,7 +163,9 @@ struct HomeView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(Color.white.opacity(0.1), in: Capsule())
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             Button {
                 searchPresetKeyword = ""
@@ -145,7 +183,9 @@ struct HomeView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.08), in: Capsule())
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -179,7 +219,9 @@ struct HomeView: View {
     private var categoryTabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                categoryChip(title: "推荐", id: nil)
+                if !isActiveDouban {
+                    categoryChip(title: "推荐", id: nil)
+                }
                 ForEach(categories.prefix(20)) { cat in
                     categoryChip(title: cat.name, id: cat.id)
                 }
@@ -509,14 +551,30 @@ struct HomeView: View {
     }
 
     private func loadCurrentSiteHome() async {
-        guard let site = appState.activeSite else { return }
-        // 加载开始前清空上一个站点的残留状态
-        categories = []
-        videos = []
-        selectedCategoryId = nil
+        // 若猫源仍在后台预热尚未选中站点，直接先行拉取并渲染内置豆瓣首页片单
+        guard let site = appState.activeSite else {
+            let doubanCats = DoubanTab.allCases.map { VideoCategory(id: $0.rawValue, name: $0.rawValue) }
+            if categories.isEmpty {
+                categories = doubanCats
+                selectedCategoryId = DoubanTab.recommend.rawValue
+            }
+            let fresh = await DoubanService.fetch(tab: .recommend, page: 1)
+            if !fresh.isEmpty {
+                self.videos = fresh
+                appState.saveDoubanCache(fresh)
+            }
+            return
+        }
+
+        let keepDoubanCache = site.isDoubanSite && !appState.cachedDoubanVideos.isEmpty
+        if !keepDoubanCache {
+            categories = []
+            videos = []
+            selectedCategoryId = nil
+        }
         loadError = nil
         detectedConfigCenterURL = nil
-        isLoading = true
+        isLoading = !keepDoubanCache
         defer { isLoading = false }
 
         // 若直接切到「配置|中心」站点，顺带探测配置中心本地地址
@@ -529,7 +587,13 @@ struct HomeView: View {
         do {
             let (cats, list) = try await SiteEngine.fetchHome(site: site)
             self.categories = cats
-            if list.isEmpty, let firstCat = cats.first {
+            if site.isDoubanSite {
+                self.selectedCategoryId = cats.first?.id ?? DoubanTab.recommend.rawValue
+                if !list.isEmpty {
+                    self.videos = list
+                    appState.saveDoubanCache(list)
+                }
+            } else if list.isEmpty, let firstCat = cats.first {
                 self.selectedCategoryId = firstCat.id
                 let catList = try await SiteEngine.fetchCategory(site: site, categoryId: firstCat.id, page: 1)
                 self.videos = catList
@@ -537,8 +601,10 @@ struct HomeView: View {
                 self.videos = list
             }
         } catch {
-            self.loadError = "加载「\(site.name)」失败：\(error.localizedDescription)"
-            self.videos = []
+            if !keepDoubanCache {
+                self.loadError = "加载「\(site.name)」失败：\(error.localizedDescription)"
+                self.videos = []
+            }
         }
     }
 

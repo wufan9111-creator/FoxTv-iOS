@@ -61,7 +61,7 @@ actor CatPawOpenRuntime {
 
     private let loopbackSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 120
+        cfg.timeoutIntervalForRequest = 35
         cfg.httpMaximumConnectionsPerHost = 16
         cfg.connectionProxyDictionary = [:]
         return URLSession(configuration: cfg)
@@ -448,13 +448,14 @@ actor CatPawOpenRuntime {
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
 
+        let callTimeout: TimeInterval = (params["catConfig"] != nil) ? 35 : 20
         let control = try await startNode()
         let rawData: Data
         do {
-            rawData = try await postCall(body: body, control: control)
+            rawData = try await postCall(body: body, control: control, timeout: callTimeout)
         } catch let err as URLError where err.code == .cannotConnectToHost || err.code == .networkConnectionLost {
             let fresh = try await relisten(after: control)
-            rawData = try await postCall(body: body, control: fresh)
+            rawData = try await postCall(body: body, control: fresh, timeout: callTimeout)
         }
 
         guard let envelope = try JSONSerialization.jsonObject(with: rawData) as? [String: Any] else {
@@ -476,11 +477,11 @@ actor CatPawOpenRuntime {
         return resultObj
     }
 
-    private func postCall(body: Data, control: Control) async throws -> Data {
+    private func postCall(body: Data, control: Control, timeout: TimeInterval = 20) async throws -> Data {
         guard let port = control.port, let token = control.token else {
             throw CatPawError.nodeFailed(control.error ?? "Node 服务未就绪")
         }
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/call")!, timeoutInterval: 120)
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/call")!, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue(token, forHTTPHeaderField: "x-yingxia-token")
         req.setValue("application/json", forHTTPHeaderField: "content-type")

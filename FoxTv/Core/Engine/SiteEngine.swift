@@ -4,6 +4,12 @@ import Foundation
 enum SiteEngine {
 
     static func fetchHome(site: TVBoxSite) async throws -> ([VideoCategory], [VideoItem]) {
+        // 「豆瓣|首页」改走内置原生 DoubanService，2 秒秒开，摆脱猫源豆瓣爬虫卡死
+        if site.isDoubanSite {
+            let cats = DoubanTab.allCases.map { VideoCategory(id: $0.rawValue, name: $0.rawValue) }
+            let items = await DoubanService.fetch(tab: .recommend, page: 1)
+            return (cats, items)
+        }
         switch site.capability {
         case .catPawOpen:
             return try await CatPawOpenRuntime.shared.fetchHome(site: site)
@@ -17,6 +23,10 @@ enum SiteEngine {
     }
 
     static func fetchCategory(site: TVBoxSite, categoryId: String, page: Int) async throws -> [VideoItem] {
+        if site.isDoubanSite {
+            let tab = DoubanTab(rawValue: categoryId) ?? .recommend
+            return await DoubanService.fetch(tab: tab, page: page)
+        }
         switch site.capability {
         case .catPawOpen:
             return try await CatPawOpenRuntime.shared.fetchCategory(site: site, categoryId: categoryId, page: page)

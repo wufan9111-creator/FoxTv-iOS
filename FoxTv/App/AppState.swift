@@ -14,6 +14,7 @@ final class AppState: ObservableObject {
 
     @Published var watchHistory: [WatchHistoryItem] = []
     @Published var favorites: [FavoriteItem] = []
+    @Published var cachedDoubanVideos: [VideoItem] = []
     @Published var availableUpdate: AppReleaseInfo?
 
     @Published var activePlayback: PlaybackRequest?
@@ -70,6 +71,13 @@ final class AppState: ObservableObject {
         if let data = ud.data(forKey: favoritesKey),
            let decoded = try? JSONDecoder().decode([FavoriteItem].self, from: data) {
             self.favorites = decoded
+        }
+
+        // 启动时同步读取本地「豆瓣|首页」片单缓存，实现开屏秒出片单
+        if let cacheURL = Self.doubanCacheFileURL,
+           let data = try? Data(contentsOf: cacheURL),
+           let decoded = try? JSONDecoder().decode([VideoItem].self, from: data) {
+            self.cachedDoubanVideos = decoded
         }
 
         DualTrackNetwork.shared.update(settings: self.settings, hosts: self.config.hosts)
@@ -283,7 +291,27 @@ final class AppState: ObservableObject {
     func clearCaches() {
         URLCache.shared.removeAllCachedResponses()
         ImageMemoryCache.shared.removeAll()
+        cachedDoubanVideos = []
+        if let cacheURL = Self.doubanCacheFileURL {
+            try? FileManager.default.removeItem(at: cacheURL)
+        }
         Task { await DrpyJSEngine.shared.clearCache() }
+    }
+
+    /// 保存最新「豆瓣|首页」片单到本地 Caches，供下次冷启动秒出片单
+    func saveDoubanCache(_ items: [VideoItem]) {
+        guard !items.isEmpty else { return }
+        cachedDoubanVideos = items
+        guard let cacheURL = Self.doubanCacheFileURL,
+              let data = try? JSONEncoder().encode(items) else { return }
+        Task.detached(priority: .utility) {
+            try? data.write(to: cacheURL, options: .atomic)
+        }
+    }
+
+    private static var doubanCacheFileURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("foxtv_douban_home_cache.json")
     }
 
     func checkForUpdatesIfNeeded() async {
