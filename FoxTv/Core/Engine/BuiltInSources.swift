@@ -1,6 +1,6 @@
 import Foundation
 
-/// 预设订阅源条目（唐三 3 个 iOS 专用 CatPawOpen 接口 + 饭太硬主配置）
+/// 预设订阅源条目（唐三 3 个 iOS 专用 CatPawOpen 猫源）
 struct PresetSubscription: Identifiable, Hashable {
     var id: String { url }
     let name: String
@@ -8,8 +8,8 @@ struct PresetSubscription: Identifiable, Hashable {
     let subtitle: String
 }
 
-/// 内置主力站源与预设订阅清单
-/// 主线架构：CatPawOpen 猫源为核心影视与网盘 4K 数据引擎 + 轻量保留饭太硬 P0（5 路直播、hosts、虎牙/斗鱼 drpy2）
+/// 内置主力猫源与电视直播清单
+/// 核心架构：以 CatPawOpen 猫源（主源一及备用线路）为唯一影视/秒播/4K网盘/虎牙斗鱼/体育/音乐数据引擎 + 内置 5 路 M3U 电视直播
 enum BuiltInSources {
 
     static let defaultCatPawURL = "http://wexfnw:wexfnw@cat.xn--4kq62z5rby2qupq9ub.top/index.js.md5"
@@ -17,34 +17,29 @@ enum BuiltInSources {
     /// 内置默认可选订阅源
     static let presetSubscriptions: [PresetSubscription] = [
         PresetSubscription(
-            name: "主用源二（一）",
+            name: "主源一",
             url: "http://wexfnw:wexfnw@cat.xn--4kq62z5rby2qupq9ub.top/index.js.md5",
-            subtitle: "唐三 iOS 专用 CatPawOpen 猫源（主力线路一）"
+            subtitle: "唐三 iOS 专用 CatPawOpen 猫源 · 主线路"
         ),
         PresetSubscription(
-            name: "主用源二（二）",
+            name: "主源一（备用一）",
             url: "http://wexfnw:wexfnw@cat.999888987.xyz/index.js.md5",
-            subtitle: "唐三 iOS 专用 CatPawOpen 猫源（备用线路二）"
+            subtitle: "唐三 iOS 专用 CatPawOpen 猫源 · 备用线路一"
         ),
         PresetSubscription(
-            name: "主用源二（三）",
+            name: "主源一（备用二）",
             url: "http://wexfnw:wexfnw@cat.999888123.xyz/index.js.md5",
-            subtitle: "唐三 iOS 专用 CatPawOpen 猫源（备用线路三）"
-        ),
-        PresetSubscription(
-            name: "饭太硬主配置",
-            url: AppSettings.defaultFTYConfigURL,
-            subtitle: "饭太硬 P0（5 路直播、hosts、虎牙/斗鱼 drpy2）"
+            subtitle: "唐三 iOS 专用 CatPawOpen 猫源 · 备用线路二"
         )
     ]
 
-    /// 饭太硬 P0 默认 hosts 域名映射
+    /// 电视直播域名 hosts 映射
     static let defaultHosts: [String: String] = [
         "fiizvfck.top": "cmcc.vvvv.ee",
         "sub.ottiptv.cc": "cmcc.vvvv.ee"
     ]
 
-    /// 饭太硬 P0 默认 5 路直播源
+    /// 内置 5 路 M3U 电视直播源
     static let defaultLives: [TVBoxLiveSource] = [
         TVBoxLiveSource(
             name: "综合",
@@ -93,33 +88,8 @@ enum BuiltInSources {
         )
     ]
 
-    /// 极简内置基础站源：仅轻量保留饭太硬 P0 虎牙/斗鱼 drpy2（主力影视与网盘 4K 全部由 CatPawOpen 猫源驱动）
-    static let defaultSites: [TVBoxSite] = [
-        TVBoxSite(
-            key: "builtin_drpy_huya",
-            name: "虎牙直播",
-            type: 3,
-            api: "https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/drpy2.min.js",
-            ext: "https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/%E8%99%8E%E7%89%99.js",
-            searchable: true,
-            quickSearch: false,
-            changeable: false,
-            playerType: 2,
-            timeout: 12
-        ),
-        TVBoxSite(
-            key: "builtin_drpy_douyu",
-            name: "斗鱼直播",
-            type: 3,
-            api: "https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/drpy2.min.js",
-            ext: "https://raw.githubusercontent.com/fantaiying7/EXT/refs/heads/main/%E6%96%97%E9%B1%BC%E7%9B%B4%E6%92%AD.js",
-            searchable: true,
-            quickSearch: false,
-            changeable: false,
-            playerType: 2,
-            timeout: 12
-        )
-    ]
+    /// 不再内置失效的 drpy2 占位站点，全部影视/直播/网盘/体育/音乐站点由 CatPawOpen 猫源驱动
+    static let defaultSites: [TVBoxSite] = []
 
     static func defaultConfig() -> TVBoxConfig {
         TVBoxConfig(
@@ -129,21 +99,13 @@ enum BuiltInSources {
         )
     }
 
-    /// 合并外部订阅（CatPawOpen 猫源或饭太硬 TVBox 配置）中 iOS 真正可执行的站点、直播与 hosts
+    /// 合并外部猫源/订阅站点与内置电视直播及 hosts（不再合并失效 drpy2 源）
     static func mergeWithExternal(_ external: TVBoxConfig) -> TVBoxConfig {
         var mergedSites: [TVBoxSite] = []
         var seenKeys = Set<String>()
         var seenApis = Set<String>()
 
-        for site in external.sites where site.capability == .catPawOpen || site.capability == .cms || site.capability == .drpyJS {
-            let apiKey = "\(site.api)|\(site.ext ?? "")|\(site.catPawOpenPath ?? "")"
-            if seenKeys.insert(site.key).inserted && seenApis.insert(apiKey).inserted {
-                mergedSites.append(site)
-            }
-        }
-
-        // 追加轻量内置 drpy2（虎牙/斗鱼，避免重复）
-        for site in defaultSites {
+        for site in external.sites where site.capability == .catPawOpen || site.capability == .cms {
             let apiKey = "\(site.api)|\(site.ext ?? "")|\(site.catPawOpenPath ?? "")"
             if seenKeys.insert(site.key).inserted && seenApis.insert(apiKey).inserted {
                 mergedSites.append(site)

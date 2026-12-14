@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 点击左上角 Logo 弹出的一体化极速切源面板
-/// 1. 顶部内置订阅源（主用源二（一）/（二）/（三）、饭太硬主配置），点一下直接切换生效；
+/// 1. 顶部内置猫源（主源一 / 主源一（备用一） / 主源一（备用二）），点一下直接切换生效；
 /// 2. 下方当前可用站点列表，点「配置|中心」直接弹出内嵌配置中心网页，点其他站点立即切换并刷新首页。
 struct SitePickerSheet: View {
     @EnvironmentObject private var appState: AppState
@@ -80,7 +80,7 @@ struct SitePickerSheet: View {
                                     if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: site) {
                                         configCenterTarget = IdentifiableURL(url: url)
                                     } else {
-                                        localNotice = "暂未获取到配置中心地址，请先确保已切换至主用源二（猫源）"
+                                        localNotice = "暂未获取到配置中心地址，请先确保已切换至「主源一」"
                                     }
                                 }
                             } else {

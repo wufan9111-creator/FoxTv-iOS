@@ -98,7 +98,7 @@ struct CloudDriveView: View {
         if let url = await CatPawOpenRuntime.shared.resolveConfigCenterURL(for: configSite) {
             configCenterTarget = IdentifiableURL(url: url)
         } else {
-            statusMessage = "未检测到运行中的 CatPawOpen 猫源，请先在首页左上角切换至「主用源二（一/二/三）」"
+            statusMessage = "未检测到运行中的 CatPawOpen 猫源，请先在首页左上角切换至「主源一」"
         }
     }
 }

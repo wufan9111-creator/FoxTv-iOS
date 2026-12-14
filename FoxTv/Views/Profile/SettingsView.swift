@@ -61,7 +61,7 @@ struct SettingsView: View {
             } header: {
                 Text("双轨 UA 策略")
             } footer: {
-                Text("配置拉取默认使用 okhttp/3.12.13 以兼容饭太硬图片伪装配置；站点、爬虫与播放器默认伪装安卓 WebView UA，并自动遵守站点级 header/ua 覆盖。")
+                Text("配置拉取默认使用 okhttp/3.12.13；站点、爬虫与播放器默认伪装安卓 WebView UA，并自动尊重猫源/站点级 header/ua 覆盖。")
             }
 
             Section("字幕设置（MPV / libass + 思源黑体）") {

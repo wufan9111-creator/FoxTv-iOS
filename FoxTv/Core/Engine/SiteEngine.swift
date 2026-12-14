@@ -120,20 +120,28 @@ enum SiteEngine {
         }
     }
 
-    /// 聚合搜索结果重排：
-    /// 1. 强制「秒播影视站优先在前，网盘资源排在秒播之后」；
+    /// 聚合搜索结果三档重排：
+    /// 1. 强制优先级：秒播影视站 (0) > 正规 4K 网盘站 (1) > 盘搜兜底站 (2)；
     /// 2. 秒播内部按清晰度（可选）与响应速度排序；
-    /// 3. 网盘内部按「原画/4K > 1080P > 其他 > 响应速度」排序。
+    /// 3. 网盘与盘搜内部按「原画/4K > 1080P > 响应速度」排序。
     static func sortResults(_ items: [VideoItem], sites: [TVBoxSite], sortByQualityFirst: Bool) -> [VideoItem] {
+        let hiddenSearchKeys = Set(sites.filter(\.isHiddenPanSearchSite).map(\.key))
         let cloudKeys = Set(sites.filter(\.isCloudPanSite).map(\.key))
+
+        func tier(for item: VideoItem) -> Int {
+            if hiddenSearchKeys.contains(item.siteKey) { return 2 } // 盘搜兜底排最末
+            if cloudKeys.contains(item.siteKey) { return 1 }        // 正规 4K 网盘居中
+            return 0                                                // 秒播影视站最前
+        }
+
         return items.sorted { a, b in
-            let aIsCloud = cloudKeys.contains(a.siteKey)
-            let bIsCloud = cloudKeys.contains(b.siteKey)
-            if aIsCloud != bIsCloud {
-                return !aIsCloud // 秒播永远在前，网盘在后
+            let ta = tier(for: a)
+            let tb = tier(for: b)
+            if ta != tb {
+                return ta < tb
             }
-            if aIsCloud {
-                // 网盘内部：原画/4K > 1080P > 响应速度
+            if ta > 0 {
+                // 网盘 / 盘搜内部：原画/4K > 1080P > 响应速度
                 let qa = qualityRank(a)
                 let qb = qualityRank(b)
                 if qa != qb { return qa > qb }

@@ -67,7 +67,7 @@ struct SearchView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 190)
                 .onChange(of: sortByQualityFirst) { _ in
-                    results = SiteEngine.sortResults(results, sites: appState.usableSites, sortByQualityFirst: sortByQualityFirst)
+                    results = SiteEngine.sortResults(results, sites: appState.searchableSites, sortByQualityFirst: sortByQualityFirst)
                 }
             }
             .padding(.horizontal, 16)
@@ -85,7 +85,7 @@ struct SearchView: View {
                         .foregroundColor(.secondary)
                     Text("未找到相关影视资源")
                         .foregroundColor(.secondary)
-                    Text("可尝试缩短片名关键词，或切换至主用源二（猫源）后重试")
+                    Text("可尝试缩短片名关键词，或切换至「主源一」备用线路后重试")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -171,7 +171,7 @@ struct SearchView: View {
         isSearching = true
         hasSearched = true
 
-        let sites = appState.usableSites
+        let sites = appState.searchableSites
         searchTask = Task {
             let stream = SiteEngine.aggregateSearchStream(
                 keyword: q,

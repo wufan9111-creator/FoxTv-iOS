@@ -34,14 +34,31 @@ final class AppState: ObservableObject {
             self.settings = AppSettings()
         }
 
-        self.configURL = ud.string(forKey: configURLKey) ?? BuiltInSources.defaultCatPawURL
+        // 若本地缓存曾选中旧的饭太硬地址或非法地址，自动回退到「主源一」
+        let savedURL = ud.string(forKey: configURLKey) ?? BuiltInSources.defaultCatPawURL
+        let lowerSaved = savedURL.lowercased()
+        if lowerSaved.contains("xn--sss604efuw") || savedURL.contains("饭太硬") || !CatPawOpenRuntime.isCatPawURL(savedURL) {
+            self.configURL = BuiltInSources.defaultCatPawURL
+            ud.set(BuiltInSources.defaultCatPawURL, forKey: configURLKey)
+        } else {
+            self.configURL = savedURL
+        }
         self.activeSiteKey = ud.string(forKey: activeSiteKeyStorage)
 
-        // 优先加载已缓存的合并配置，否则开箱即用内置实测站源
+        // 优先加载已缓存的猫源配置（自动剔除遗留的 drpy2 占位源），否则初始化默认配置待启动拉取主源一
         if let data = ud.data(forKey: cachedConfigKey),
            let decoded = try? JSONDecoder().decode(TVBoxConfig.self, from: data),
-           !decoded.sites.isEmpty {
-            self.config = decoded
+           decoded.sites.contains(where: { $0.capability == .catPawOpen }) {
+            let cleanedSites = decoded.sites.filter { $0.capability == .catPawOpen || $0.capability == .cms }
+            self.config = TVBoxConfig(
+                spider: decoded.spider,
+                wallpaper: decoded.wallpaper,
+                logo: decoded.logo,
+                sites: cleanedSites,
+                lives: decoded.lives.isEmpty ? BuiltInSources.defaultLives : decoded.lives,
+                hosts: decoded.hosts.isEmpty ? BuiltInSources.defaultHosts : decoded.hosts,
+                parses: decoded.parses
+            )
         } else {
             self.config = BuiltInSources.defaultConfig()
         }
@@ -59,10 +76,10 @@ final class AppState: ObservableObject {
         LocalProxyServer.shared.startIfNeeded()
     }
 
-    /// 所有真正在 iOS 端可用的站点列表（过滤公告占位，并按「豆瓣|首页 → 配置|中心 → 秒播影视站 → 网盘 4K 站」稳定排序）
+    /// 切源面板展示的可用站点列表（彻底剔除 21 个过滤站，并隐藏 5 个盘搜兜底站；按 9 级分组稳定排序）
     var usableSites: [TVBoxSite] {
         config.sites
-            .filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
+            .filter { $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite }
             .enumerated()
             .sorted { lhs, rhs in
                 if lhs.element.pickerSortOrder != rhs.element.pickerSortOrder {
@@ -71,6 +88,11 @@ final class AppState: ObservableObject {
                 return lhs.offset < rhs.offset
             }
             .map(\.element)
+    }
+
+    /// 参与全站并发聚合搜索的站点列表（包含 5 个后台盘搜兜底站，剔除 21 个彻底过滤站及不可搜项）
+    var searchableSites: [TVBoxSite] {
+        config.sites.filter { $0.isSearchEligible }
     }
 
     var activeSite: TVBoxSite? {
@@ -119,8 +141,8 @@ final class AppState: ObservableObject {
             DualTrackNetwork.shared.updateHosts(merged.hosts)
             await DrpyJSEngine.shared.clearCache()
 
-            // 切换订阅后：若存在「豆瓣|首页」优先默认选中，否则自动切换到新订阅下的首个可用站点
-            let newUsable = merged.sites.filter { $0.capability.isSupportedOniOS && !$0.isNoticePlaceholder }
+            // 切换订阅后：若存在「豆瓣|首页」优先默认选中，否则自动切换到新订阅下的首个可见站点
+            let newUsable = merged.sites.filter { $0.capability.isSupportedOniOS && !$0.isFilteredOutSite && !$0.isHiddenPanSearchSite }
             if let douban = newUsable.first(where: { $0.isDoubanSite }) {
                 selectSite(douban)
             } else if let first = newUsable.first {

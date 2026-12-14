@@ -54,7 +54,7 @@ struct ProfileView: View {
                         LiveChannelsView()
                     } label: {
                         HStack {
-                            Label("电视直播（含饭太硬 5 路直播源）", systemImage: "tv")
+                            Label("电视直播", systemImage: "tv")
                             Spacer()
                             Text("\(appState.config.lives.count) 路")
                                 .font(.caption)

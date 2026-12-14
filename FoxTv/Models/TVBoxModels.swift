@@ -146,7 +146,7 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         return name.contains("豆瓣") || k.contains("douban") || a.contains("douban") || p.contains("douban") || k.contains("doudou")
     }
 
-    /// 是否为非影视公告/日期占位条目（切源列表自动隐藏）
+    /// 是否为非影视公告/日期占位条目
     var isNoticePlaceholder: Bool {
         let lowerName = name.lowercased()
         let lowerKey = key.lowercased()
@@ -159,8 +159,63 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
         if lowerKey == "cc" && name.contains("广告") {
             return true
         }
-        // 类似 "20260412" 纯日期占位名
         if name.range(of: #"^(?:日期[:：]?)?\s*20\d{6}"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// 是否需要彻底过滤（切源面板不显示，也不参与聚合搜索，共 21 类/站）
+    var isFilteredOutSite: Bool {
+        if isNoticePlaceholder { return true }
+        let k = key.lowercased()
+        let p = (catPawOpenPath ?? "").lowercased()
+        let n = name.lowercased()
+
+        // 1. 系统占位：推送
+        if name.contains("推送") || k.contains("push") || p.contains("push") {
+            return true
+        }
+        // 2. 不用的专属网盘：移动|4K、115|分享、盘迷|4K
+        let blockedPanNames = ["移动|4k", "115|分享", "盘迷|4k"]
+        let blockedPanCodes = ["yidong4k", "fake115share", "pan123ziyuan"]
+        if blockedPanNames.contains(where: { n.contains($0) }) ||
+           blockedPanCodes.contains(where: { k.contains($0) || p.contains($0) }) {
+            return true
+        }
+        // 3. 戏曲 / 电台 / 舞蹈 / 舞曲（含梨园|戏曲、蜻蜓|电台、糖豆|舞蹈、轮回|舞曲、哔哩|戏曲）
+        let blockedCulture = ["戏曲", "电台", "舞蹈", "舞曲"]
+        if blockedCulture.contains(where: { name.contains($0) }) {
+            return true
+        }
+        // 4. 听书（悦听|听书、小马|听书、小红|听书）
+        if name.contains("听书") {
+            return true
+        }
+        // 5. 少儿 / 课堂教育（兔兔|少儿、宝宝|少儿、贝瓦|少儿、少儿|教育、小学|课堂、初中|课堂、高中|教育）
+        if name.contains("少儿") || name.contains("课堂") || name.contains("高中|教育") {
+            return true
+        }
+        // 6. B站非影视杂项：哔哩|歌曲（保留哔哩|影视与哔哩|合集）
+        if name.contains("哔哩") && name.contains("歌曲") {
+            return true
+        }
+        return false
+    }
+
+    /// 盘搜兜底站点：仅从切源面板隐藏，保留后台参与聚合搜索（5 个）
+    var isHiddenPanSearchSite: Bool {
+        if isFilteredOutSite { return false }
+        let k = key.lowercased()
+        let p = (catPawOpenPath ?? "").lowercased()
+        if name.hasPrefix("搜索|") || name.hasPrefix("搜索┃") {
+            return true
+        }
+        let searchNames = ["搜索|百度", "搜索|盘搜", "搜索|九七", "搜索|泽索", "搜索|全盘"]
+        if searchNames.contains(where: { name.contains($0) }) {
+            return true
+        }
+        if k.contains("soai") || p.contains("soai") || k.contains("sokaka") || p.contains("sokaka") {
             return true
         }
         return false
@@ -176,34 +231,43 @@ struct TVBoxSite: Identifiable, Codable, Equatable, Hashable {
                p.contains("/config")
     }
 
-    /// 是否为网盘 4K 站（用于切源面板排在秒播站之后，以及聚合搜索中秒播优先、网盘在后）
+    /// 是否为网盘 4K 站（含我的|网盘与主力 4K 网盘站）
     var isCloudPanSite: Bool {
-        if isDoubanSite || isConfigCenterSite { return false }
+        if isDoubanSite || isConfigCenterSite || isHiddenPanSearchSite { return false }
         let k = key.lowercased()
         let p = (catPawOpenPath ?? "").lowercased()
         let n = name.lowercased()
-        let nameKeywords = ["4k", "网盘", "云盘", "玩偶", "多多", "虎斑", "木偶", "蜡笔", "快映", "盘", "夸克", "优汐", "聚剧", "二小", "雷鲸", "海绵", "闪电", "小米", "欧哥"]
-        let codeKeywords = ["wogg", "mogg", "labi", "huban", "duoduo", "kuaiying", "pan", "quark", "uc", "ali", "baidu", "115", "123", "tianyi", "seedhub", "mydrive", "cloud", "drive"]
+        let nameKeywords = ["4k", "网盘", "云盘", "玩偶", "多多", "虎斑", "木偶", "蜡笔", "快映", "花卷", "观影", "七味", "立播", "片库", "蜗牛", "原盘", "剧透", "盘", "夸克", "优汐", "聚剧", "二小", "雷鲸", "海绵", "闪电", "小米", "欧哥"]
+        let codeKeywords = ["wogg", "mogg", "labi", "huban", "duoduo", "kuaiying", "huajuan", "pan", "quark", "uc", "ali", "baidu", "115", "123", "tianyi", "seedhub", "mydrive", "cloud", "drive"]
         if nameKeywords.contains(where: { n.contains($0) }) { return true }
         if codeKeywords.contains(where: { k.contains($0) || p.contains($0) }) { return true }
         return false
     }
 
-    /// 切源面板展示分组权重：0 豆瓣|首页 → 1 配置|中心 → 2 秒播/直链影视站 → 3 网盘 4K 站
+    /// 切源面板 9 级精准分组顺序：
+    /// 0 豆瓣|首页 → 1 配置|中心 → 2 秒播/采集影视站 → 3 游戏/综合直播 → 4 体育 → 5 动漫 → 6 漫剧/短剧 → 7 音乐 → 8 哔哩哔哩 → 9 我的|网盘 → 10 主力网盘 4K 站
     var pickerSortOrder: Int {
         if isDoubanSite { return 0 }
         if isConfigCenterSite { return 1 }
-        if isCloudPanSite { return 3 }
+        if isCloudPanSite {
+            return (name.contains("我的") && (name.contains("网盘") || name.contains("云盘"))) ? 9 : 10
+        }
+        let n = name.lowercased()
+        if name.contains("漫剧") || name.contains("短漫") || name.contains("短剧") { return 6 }
+        if name.contains("动漫") { return 5 }
+        if name.contains("体育") || name.contains("看球") || n.contains("wwe") { return 4 }
+        if name.contains("直播") { return 3 }
+        if name.contains("音乐") { return 7 }
+        if name.contains("哔哩") || n.contains("bili") { return 8 }
         return 2
     }
 
-    /// 是否参与全站并发聚合搜索（严格过滤不可搜、豆瓣、配置中心、我的网盘、推送、公告占位）
+    /// 是否参与全站并发聚合搜索（剔除彻底过滤站、豆瓣、配置中心、我的网盘；保留 5 个盘搜兜底站）
     var isSearchEligible: Bool {
         guard searchable && capability.isSupportedOniOS else { return false }
-        if isDoubanSite || isNoticePlaceholder || isConfigCenterSite { return false }
+        if isFilteredOutSite || isDoubanSite || isConfigCenterSite { return false }
         let k = key.lowercased()
-        if name.contains("我的云盘") || name.contains("我的网盘") || name.contains("手机") && name.contains("推送") ||
-           k.contains("mydrive") || k.contains("push_agent") {
+        if name.contains("我的|网盘") || name.contains("我的云盘") || name.contains("我的网盘") || k.contains("mydrive") {
             return false
         }
         return true

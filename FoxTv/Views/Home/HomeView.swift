@@ -462,7 +462,7 @@ struct HomeView: View {
             self.detectedConfigCenterURL = url
             self.configCenterTarget = IdentifiableURL(url: url)
         } else {
-            self.loadError = "暂未获取到猫源配置中心地址，请确认当前已切换至 CatPawOpen 猫源订阅（主用源二）"
+            self.loadError = "暂未获取到猫源配置中心地址，请确认当前已切换至「主源一」"
         }
     }
 
