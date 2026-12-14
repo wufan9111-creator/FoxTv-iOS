@@ -12,6 +12,13 @@ on:
         description: "编译网页模拟器包并同步到 Appetize.io（在浏览器里点小手机预览）"
         type: boolean
         default: true
+      runner:
+        description: "云端 macOS 机型（默认 macos-14，排队更快）"
+        type: choice
+        options:
+          - macos-14
+          - macos-15
+        default: macos-14
   push:
     tags: [ "v*" ]
 
@@ -21,7 +28,7 @@ permissions:
 jobs:
   build-ios:
     name: Build FoxTv iOS
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-14' }}
 
     steps:
       - name: Checkout repository
